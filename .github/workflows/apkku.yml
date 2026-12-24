@@ -37,6 +37,7 @@ jobs:
           sed -i '/^ *createDirs()$/a\            DIR_BACKGROUND.mkdirs()\n            val mark = File(DIR_FILES_PRIVATE, "bg_done")\n            if (!mark.exists()) runCatching { context.assets.open("bg.jpg").use { i -> FILE_LAUNCHER_BACKGROUND.outputStream().use { i.copyTo(it) } }; mark.createNewFile() }' $J/path/PathManager.kt
           sed -i '/_authServers.addAll(loadedServers)$/a\            val ely = "https://authserver.ely.by/api/authlib-injector"\n            if (_authServers.none { it.baseUrl.trimEnd('"'"'/'"'"') == ely }) _authServers.add(AuthServer(ely, "Ely.by", "https://account.ely.by/register"))' $J/game/account/AccountsManager.kt
           sed -i '/enumSetting("search[A-Za-z]*Platform"/s/Platform.CURSEFORGE/Platform.MODRINTH/' $J/setting/MiscSettings.kt
+          sed -i '/items(authServers)/,/IconButton(/s/icon = {$/icon = {\n                                        if (server.serverName == "Ely.by") Icon(painterResource(R.drawable.ic_login), null, Modifier.size(22.dp)) else/' $J/ui/screens/content/elements/AccountElements.kt
       - name: Build
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
@@ -47,3 +48,4 @@ jobs:
         with:
           path: ZalithLauncher/build/outputs/apk/release/*.apk
           archive: false
+          
