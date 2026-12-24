@@ -18,24 +18,30 @@ jobs:
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
       - name: Kustom BlockNest
         run: |
-          R=ZalithLauncher/src/main/res
-          J=ZalithLauncher/src/main/java/com/movtery/zalithlauncher
-          sed -i 's/^launcher_app_name=.*/launcher_app_name=BlockNest Launcher/' ZalithLauncher/gradle.properties
+          A=ZalithLauncher
+          R=$A/src/main/res
+          J=$A/src/main/java/com/movtery/zalithlauncher
+          sed -i 's/^launcher_name=.*/launcher_name=BlockNest/; s/^launcher_app_name=.*/launcher_app_name=BlockNest Launcher/' $A/gradle.properties
+          sed -i 's/applicationId = zalithPackageName/applicationId = "com.irham.blocknest"/; /applicationIdSuffix = ".v2"/d; s/getByName("releaseBuild")/getByName("debugBuild")/' $A/build.gradle.kts
           mkdir -p $R/drawable-nodpi
           cp blocknest_logo_v2.png $R/drawable-nodpi/blocknest.png
-          echo '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/blocknest" android:inset="16%" />' > $R/drawable/ic_launcher_foreground.xml
+          cp blocknest_logo_v2.png $R/drawable/img_launcher.png
+          for f in ic_launcher_foreground splash_launcher; do echo '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/blocknest" android:inset="18%" />' > $R/drawable/$f.xml; done
           sed -i 's/#[0-9A-Fa-f]\{6,8\}/#0B0C12/' $R/values/ic_launcher_background.xml
           sed -i '/<monochrome/d' $R/mipmap-anydpi-v26/ic_launcher*.xml
+          sed -i '/android:windowContentOverlay/a\        <item name="android:windowBackground">#FF0B0C12</item>\n        <item name="windowSplashScreenBackground">#FF0B0C12</item>' $R/values*/themes.xml
           S=$J/setting/LauncherSettings.kt
           sed -i '/"launcherColorTheme",/,/)$/{s/if (Build.*ColorThemeType.DYNAMIC/ColorThemeType.CUSTOM/;/else ColorThemeType.EMBERMIRE/d}' $S
           sed -i 's/"launcherCustomColor", Color.Blue.toArgb()/"launcherCustomColor", 0xFF1E78F0.toInt()/; s/"launcherDarkMode", DarkMode.FollowSystem/"launcherDarkMode", DarkMode.Enable/' $S
-          if [ -f bg.jpg ]; then cp bg.jpg ZalithLauncher/src/main/assets/bg.jpg; fi
+          if [ -f bg.jpg ]; then cp bg.jpg $A/src/main/assets/bg.jpg; fi
           sed -i '/^ *createDirs()$/a\            DIR_BACKGROUND.mkdirs()\n            val mark = File(DIR_FILES_PRIVATE, "bg_done")\n            if (!mark.exists()) runCatching { context.assets.open("bg.jpg").use { i -> FILE_LAUNCHER_BACKGROUND.outputStream().use { i.copyTo(it) } }; mark.createNewFile() }' $J/path/PathManager.kt
       - name: Build
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
           chmod +x gradlew
-          ./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+          ./gradlew ZalithLauncher:assembleRelease -Darch=arm64
       - uses: actions/upload-artifact@v7
         with:
-          name: apk-arm64
-          path: ZalithLauncher/build/outputs/apk/debug/*.apk
+          path: ZalithLauncher/build/outputs/apk/release/*.apk
+          archive: false
