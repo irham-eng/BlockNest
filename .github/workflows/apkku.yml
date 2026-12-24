@@ -35,6 +35,8 @@ jobs:
           sed -i 's/"launcherCustomColor", Color.Blue.toArgb()/"launcherCustomColor", 0xFF1E78F0.toInt()/; s/"launcherDarkMode", DarkMode.FollowSystem/"launcherDarkMode", DarkMode.Enable/' $S
           if [ -f bg.jpg ]; then cp bg.jpg $A/src/main/assets/bg.jpg; fi
           sed -i '/^ *createDirs()$/a\            DIR_BACKGROUND.mkdirs()\n            val mark = File(DIR_FILES_PRIVATE, "bg_done")\n            if (!mark.exists()) runCatching { context.assets.open("bg.jpg").use { i -> FILE_LAUNCHER_BACKGROUND.outputStream().use { i.copyTo(it) } }; mark.createNewFile() }' $J/path/PathManager.kt
+          sed -i '/_authServers.addAll(loadedServers)$/a\            val ely = "https://authserver.ely.by/api/authlib-injector"\n            if (_authServers.none { it.baseUrl.trimEnd('"'"'/'"'"') == ely }) _authServers.add(AuthServer(ely, "Ely.by", "https://account.ely.by/register"))' $J/game/account/AccountsManager.kt
+          sed -i '/enumSetting("search[A-Za-z]*Platform"/s/Platform.CURSEFORGE/Platform.MODRINTH/' $J/setting/MiscSettings.kt
       - name: Build
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
