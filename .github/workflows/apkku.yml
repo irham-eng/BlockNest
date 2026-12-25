@@ -355,7 +355,7 @@ jobs:
      assert k in s
      s=s.replace(k,'\n                if (showServers) BlockNestServerList(Modifier.fillMaxSize())\n'+k,1)
      k='                    DockButton(R.drawable.ic_group_filled,'
-     s=s.replace(k,'''                    DockButton(R.drawable.ic_public_filled, "Server", showServers) {
+     s=s.replace(k,'''                    DockButton(R.drawable.ic_public, "Server", showServers) {
                              showServers = true
                          }
      '''+k,1)
