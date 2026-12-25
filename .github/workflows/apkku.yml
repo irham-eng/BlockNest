@@ -361,6 +361,8 @@ jobs:
      '''+k,1)
      open(p,'w',encoding='utf-8').write(s)
      PY
+  - name: Tampilan
+    run: python3 blocknest_ui.py
   - name: Build
     env:
      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
@@ -371,4 +373,3 @@ jobs:
     with:
      path: ZalithLauncher/build/outputs/apk/release/*.apk
      archive: false
-     
