@@ -1,328 +1,374 @@
 name: Build APKku
 on: workflow_dispatch
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v5
-      - name: Setup NDK
-        run: |
-          ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-      - name: Kustom BlockNest
-        run: |
-          A=ZalithLauncher
-          R=$A/src/main/res
-          J=$A/src/main/java/com/movtery/zalithlauncher
-          sed -i 's/^launcher_name=.*/launcher_name=BlockNest/; s/^launcher_app_name=.*/launcher_app_name=BlockNest Launcher/' $A/gradle.properties
-          sed -i 's/applicationId = zalithPackageName/applicationId = "com.irham.blocknest"/; /applicationIdSuffix = ".v2"/d; s/getByName("releaseBuild")/getByName("debugBuild")/' $A/build.gradle.kts
-          mkdir -p $R/drawable-nodpi
-          cp blocknest_logo_v2.png $R/drawable-nodpi/blocknest.png
-          cp blocknest_logo_v2.png $R/drawable/img_launcher.png
-          for f in ic_launcher_foreground splash_launcher; do echo '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/blocknest" android:inset="18%" />' > $R/drawable/$f.xml; done
-          sed -i 's/#[0-9A-Fa-f]\{6,8\}/#0B0C12/' $R/values/ic_launcher_background.xml
-          sed -i '/<monochrome/d' $R/mipmap-anydpi-v26/ic_launcher*.xml
-          sed -i '/android:windowContentOverlay/a\        <item name="android:windowBackground">#FF0B0C12</item>\n        <item name="windowSplashScreenBackground">#FF0B0C12</item>' $R/values*/themes.xml
-          S=$J/setting/LauncherSettings.kt
-          sed -i '/"launcherColorTheme",/,/)$/{s/if (Build.*ColorThemeType.DYNAMIC/ColorThemeType.CUSTOM/;/else ColorThemeType.EMBERMIRE/d}' $S
-          sed -i 's/"launcherCustomColor", Color.Blue.toArgb()/"launcherCustomColor", 0xFF1E78F0.toInt()/; s/"launcherDarkMode", DarkMode.FollowSystem/"launcherDarkMode", DarkMode.Enable/' $S
-          if [ -f bg.jpg ]; then cp bg.jpg $A/src/main/assets/bg.jpg; fi
-          sed -i '/^ *createDirs()$/a\            DIR_BACKGROUND.mkdirs()\n            val mark = File(DIR_FILES_PRIVATE, "bg_done")\n            if (!mark.exists()) runCatching { context.assets.open("bg.jpg").use { i -> FILE_LAUNCHER_BACKGROUND.outputStream().use { i.copyTo(it) } }; mark.createNewFile() }' $J/path/PathManager.kt
-          sed -i '/_authServers.addAll(loadedServers)$/a\            val ely = "https://authserver.ely.by/api/authlib-injector"\n            if (_authServers.none { it.baseUrl.trimEnd('"'"'/'"'"') == ely }) _authServers.add(AuthServer(ely, "Ely.by", "https://account.ely.by/register"))' $J/game/account/AccountsManager.kt
-          sed -i '/enumSetting("search[A-Za-z]*Platform"/s/Platform.CURSEFORGE/Platform.MODRINTH/' $J/setting/MiscSettings.kt
-          sed -i '/items(authServers)/,/IconButton(/s/icon = {$/icon = {\n                                        if (server.serverName == "Ely.by") Icon(painterResource(R.drawable.ic_login), null, Modifier.size(22.dp)) else/' $J/ui/screens/content/elements/AccountElements.kt
-      - name: Menu bawah
-        run: |
-          python3 - <<'PY'
-          p='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/MainScreen.kt'
-          s=open(p,encoding='utf-8').read()
-          # 1. hapus tombol kanan atas
-          a=s.index('                IconButton(\n                    onClick = openFileManager')
-          m=s.index('@Composable\nprivate fun TopBarRailItem')
-          z=s.index('selected = inSettingsScreen',a)
-          z=s.index('\n                )\n',z)+len('\n                )\n')
-          s=s[:a]+s[z:]
-          # 2. panggil menu bawah
-          k='\n            Box(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .weight(1f)\n'
-          i=s.index(k)
-          j=s.index('                    changeTasksExpandedState()\n                }\n            }\n',i)+len('                    changeTasksExpandedState()\n                }\n            }\n')
-          call='''
-                      Surface(
-                          modifier = Modifier.fillMaxWidth().height(56.dp),
-                          color = cardColor(),
-                          contentColor = onCardColor()
-                      ) {
-                          Row(modifier = Modifier.fillMaxSize()) {
-                              DockButton(R.drawable.ic_home_filled, stringResource(R.string.generic_main_menu), inLauncherScreen) {
-                                  toMainScreen()
-                              }
-                              DockButton(R.drawable.ic_download_2_filled, stringResource(R.string.generic_download), mainScreenKey is NestedNavKey.Download) {
-                                  if (mainScreenKey !is NestedNavKey.Download) screenBackStackModel.navigateToDownload()
-                              }
-                              DockButton(R.drawable.ic_folder_filled, "File", false) {
-                                  eventViewModel.sendEvent(EventViewModel.Event.OpenFileManager(rootPath = PathManager.DIR_FILES_EXTERNAL.absolutePath))
-                              }
-                              DockButton(R.drawable.ic_group_filled, stringResource(R.string.terracotta), mainScreenKey is NormalNavKey.Multiplayer) {
-                                  if (mainScreenKey !is NormalNavKey.Multiplayer) screenBackStackModel.mainScreen.removeAndNavigateTo(
-                                      removes = screenBackStackModel.clearBeforeNavKeys,
-                                      screenKey = NormalNavKey.Multiplayer
-                                  )
-                              }
-                              DockButton(R.drawable.ic_settings_filled, stringResource(R.string.generic_setting), mainScreenKey is NestedNavKey.Settings) {
-                                  if (mainScreenKey !is NestedNavKey.Settings) screenBackStackModel.mainScreen.removeAndNavigateTo(
-                                      removes = screenBackStackModel.clearBeforeNavKeys,
-                                      screenKey = screenBackStackModel.settingsScreen
-                                  )
-                              }
-                          }
-                      }
-          '''
-          s=s[:j]+call+s[j:]
-          # 3. komponen tombol
-          s+='''
-          @Composable
-          private fun androidx.compose.foundation.layout.RowScope.DockButton(
-              icon: Int,
-              label: String,
-              selected: Boolean,
-              onClick: () -> Unit
-          ) {
-              val color = if (selected) Color(0xFF4D96FF) else onCardColor()
-              Column(
-                  modifier = Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.Center
-              ) {
-                  Icon(modifier = Modifier.size(22.dp), painter = painterResource(icon), contentDescription = null, tint = color)
-                  Text(text = label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
-              }
-          }
-          '''
-          open(p,'w',encoding='utf-8').write(s)
-          PY
-      - name: Latar dan loading
-        run: |
-          python3 - <<'PY'
-          B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/'
-          # tombol ganti background di menu bawah
-          p=B+'main/MainScreen.kt'
-          s=open(p,encoding='utf-8').read()
-          if 'import kotlinx.coroutines.launch\n' not in s:
-              s=s.replace('\n@Composable\nfun MainScreen(','import kotlinx.coroutines.launch\n\n@Composable\nfun MainScreen(',1)
-          k='    Surface(\n        modifier = Modifier.fillMaxSize(),'
-          assert k in s
-          s=s.replace(k,'''    val dockVm = LocalBackgroundViewModel.current
-              val dockContext = androidx.compose.ui.platform.LocalContext.current
-              val dockScope = androidx.compose.runtime.rememberCoroutineScope()
-              val bgPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-                  contract = com.movtery.zalithlauncher.contract.MediaPickerContract(allowImages = true, allowVideos = true, allowMultiple = false)
-              ) { result ->
-                  val uri = result?.firstOrNull()
-                  if (uri != null) dockScope.launch {
-                      runCatching { dockVm?.import(dockContext, uri) }.onFailure { dockVm?.delete() }
-                  }
-              }
+ build:
+  runs-on: ubuntu-latest
+  steps:
+  - uses: actions/checkout@v6
+    with:
+     submodules: recursive
+  - uses: actions/setup-java@v5
+    with:
+     distribution: temurin
+     java-version: 21
+  - uses: gradle/actions/setup-gradle@v5
+  - name: Setup NDK
+    run: |
+     ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+     echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+  - name: Kustom BlockNest
+    run: |
+     A=ZalithLauncher
+     R=$A/src/main/res
+     J=$A/src/main/java/com/movtery/zalithlauncher
+     sed -i 's/^launcher_name=.*/launcher_name=BlockNest/; s/^launcher_app_name=.*/launcher_app_name=BlockNest Launcher/' $A/gradle.properties
+     sed -i 's/applicationId = zalithPackageName/applicationId = "com.irham.blocknest"/; /applicationIdSuffix = ".v2"/d; s/getByName("releaseBuild")/getByName("debugBuild")/' $A/build.gradle.kts
+     mkdir -p $R/drawable-nodpi
+     cp blocknest_logo_v2.png $R/drawable-nodpi/blocknest.png
+     cp blocknest_logo_v2.png $R/drawable/img_launcher.png
+     for f in ic_launcher_foreground splash_launcher; do echo '<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/blocknest" android:inset="18%" />' > $R/drawable/$f.xml; done
+     sed -i 's/#[0-9A-Fa-f]\{6,8\}/#0B0C12/' $R/values/ic_launcher_background.xml
+     sed -i '/<monochrome/d' $R/mipmap-anydpi-v26/ic_launcher*.xml
+     sed -i '/android:windowContentOverlay/a\        <item name="android:windowBackground">#FF0B0C12</item>\n        <item name="windowSplashScreenBackground">#FF0B0C12</item>' $R/values*/themes.xml
+     S=$J/setting/LauncherSettings.kt
+     sed -i '/"launcherColorTheme",/,/)$/{s/if (Build.*ColorThemeType.DYNAMIC/ColorThemeType.CUSTOM/;/else ColorThemeType.EMBERMIRE/d}' $S
+     sed -i 's/"launcherCustomColor", Color.Blue.toArgb()/"launcherCustomColor", 0xFF1E78F0.toInt()/; s/"launcherDarkMode", DarkMode.FollowSystem/"launcherDarkMode", DarkMode.Enable/' $S
+     if [ -f bg.jpg ]; then cp bg.jpg $A/src/main/assets/bg.jpg; fi
+     sed -i '/^ *createDirs()$/a\            DIR_BACKGROUND.mkdirs()\n            val mark = File(DIR_FILES_PRIVATE, "bg_done")\n            if (!mark.exists()) runCatching { context.assets.open("bg.jpg").use { i -> FILE_LAUNCHER_BACKGROUND.outputStream().use { i.copyTo(it) } }; mark.createNewFile() }' $J/path/PathManager.kt
+     sed -i '/_authServers.addAll(loadedServers)$/a\            val ely = "https://authserver.ely.by/api/authlib-injector"\n            if (_authServers.none { it.baseUrl.trimEnd('"'"'/'"'"') == ely }) _authServers.add(AuthServer(ely, "Ely.by", "https://account.ely.by/register"))' $J/game/account/AccountsManager.kt
+     sed -i '/enumSetting("search[A-Za-z]*Platform"/s/Platform.CURSEFORGE/Platform.MODRINTH/' $J/setting/MiscSettings.kt
+     sed -i '/items(authServers)/,/IconButton(/s/icon = {$/icon = {\n                                        if (server.serverName == "Ely.by") Icon(painterResource(R.drawable.ic_login), null, Modifier.size(22.dp)) else/' $J/ui/screens/content/elements/AccountElements.kt
+  - name: Menu bawah
+    run: |
+     python3 - <<'PY'
+     p='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/MainScreen.kt'
+     s=open(p,encoding='utf-8').read()
+     # 1. hapus tombol kanan atas
+     a=s.index('                IconButton(\n                    onClick = openFileManager')
+     m=s.index('@Composable\nprivate fun TopBarRailItem')
+     z=s.index('selected = inSettingsScreen',a)
+     z=s.index('\n                )\n',z)+len('\n                )\n')
+     s=s[:a]+s[z:]
+     # 2. panggil menu bawah
+     k='\n            Box(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .weight(1f)\n'
+     i=s.index(k)
+     j=s.index('                    changeTasksExpandedState()\n                }\n            }\n',i)+len('                    changeTasksExpandedState()\n                }\n            }\n')
+     call='''
+                 Surface(
+                     modifier = Modifier.fillMaxWidth().height(56.dp),
+                     color = cardColor(),
+                     contentColor = onCardColor()
+                 ) {
+                     Row(modifier = Modifier.fillMaxSize()) {
+                         DockButton(R.drawable.ic_home_filled, stringResource(R.string.generic_main_menu), inLauncherScreen) {
+                             toMainScreen()
+                         }
+                         DockButton(R.drawable.ic_download_2_filled, stringResource(R.string.generic_download), mainScreenKey is NestedNavKey.Download) {
+                             if (mainScreenKey !is NestedNavKey.Download) screenBackStackModel.navigateToDownload()
+                         }
+                         DockButton(R.drawable.ic_folder_filled, "File", false) {
+                             eventViewModel.sendEvent(EventViewModel.Event.OpenFileManager(rootPath = PathManager.DIR_FILES_EXTERNAL.absolutePath))
+                         }
+                         DockButton(R.drawable.ic_group_filled, stringResource(R.string.terracotta), mainScreenKey is NormalNavKey.Multiplayer) {
+                             if (mainScreenKey !is NormalNavKey.Multiplayer) screenBackStackModel.mainScreen.removeAndNavigateTo(
+                                 removes = screenBackStackModel.clearBeforeNavKeys,
+                                 screenKey = NormalNavKey.Multiplayer
+                             )
+                         }
+                         DockButton(R.drawable.ic_settings_filled, stringResource(R.string.generic_setting), mainScreenKey is NestedNavKey.Settings) {
+                             if (mainScreenKey !is NestedNavKey.Settings) screenBackStackModel.mainScreen.removeAndNavigateTo(
+                                 removes = screenBackStackModel.clearBeforeNavKeys,
+                                 screenKey = screenBackStackModel.settingsScreen
+                             )
+                         }
+                     }
+                 }
+     '''
+     s=s[:j]+call+s[j:]
+     # 3. komponen tombol
+     s+='''
+     @Composable
+     private fun androidx.compose.foundation.layout.RowScope.DockButton(
+         icon: Int,
+         label: String,
+         selected: Boolean,
+         onClick: () -> Unit
+     ) {
+         val color = if (selected) Color(0xFF4D96FF) else onCardColor()
+         Column(
+             modifier = Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick),
+             horizontalAlignment = Alignment.CenterHorizontally,
+             verticalArrangement = Arrangement.Center
+         ) {
+             Icon(modifier = Modifier.size(22.dp), painter = painterResource(icon), contentDescription = null, tint = color)
+             Text(text = label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+         }
+     }
+     '''
+     open(p,'w',encoding='utf-8').write(s)
+     PY
+  - name: Latar dan loading
+    run: |
+     python3 - <<'PY'
+     B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/'
+     # tombol ganti background di menu bawah
+     p=B+'main/MainScreen.kt'
+     s=open(p,encoding='utf-8').read()
+     if 'import kotlinx.coroutines.launch\n' not in s:
+         s=s.replace('\n@Composable\nfun MainScreen(','import kotlinx.coroutines.launch\n\n@Composable\nfun MainScreen(',1)
+     k='    Surface(\n        modifier = Modifier.fillMaxSize(),'
+     assert k in s
+     s=s.replace(k,'''    val dockVm = LocalBackgroundViewModel.current
+         val dockContext = androidx.compose.ui.platform.LocalContext.current
+         val dockScope = androidx.compose.runtime.rememberCoroutineScope()
+         val bgPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+             contract = com.movtery.zalithlauncher.contract.MediaPickerContract(allowImages = true, allowVideos = true, allowMultiple = false)
+         ) { result ->
+             val uri = result?.firstOrNull()
+             if (uri != null) dockScope.launch {
+                 runCatching { dockVm?.import(dockContext, uri) }.onFailure { dockVm?.delete() }
+             }
+         }
 
-          '''+k,1)
-          k='                    DockButton(R.drawable.ic_settings_filled,'
-          assert k in s
-          s=s.replace(k,'''                    DockButton(R.drawable.ic_image_filled, "Latar", false) {
-                                  bgPicker.launch(Unit)
-                              }
-          '''+k,1)
-          open(p,'w',encoding='utf-8').write(s)
-          # animasi loading
-          p=B+'EmptyLoadingScreen.kt'
-          s=open(p,encoding='utf-8').read()
-          s=s[:s.index('@Composable')]
-          s+='''@Composable
-          fun EmptyLoadingScreen(
-              modifier: Modifier = Modifier,
-          ) {
-              val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "bn")
-              val t = anim.animateFloat(
-                  initialValue = 0f,
-                  targetValue = 1f,
-                  animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                      animation = androidx.compose.animation.core.tween(1200),
-                      repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-                  ),
-                  label = "t"
-              )
-              Box(
-                  modifier = modifier.fillMaxSize(),
-                  contentAlignment = Alignment.Center,
-              ) {
-                  Column(
-                      horizontalAlignment = Alignment.CenterHorizontally,
-                      verticalArrangement = Arrangement.spacedBy(16.dp)
-                  ) {
-                      Image(
-                          modifier = Modifier.size(96.dp).graphicsLayer {
-                              scaleX = 1f + 0.12f * t.value
-                              scaleY = 1f + 0.12f * t.value
-                          },
-                          painter = painterResource(R.drawable.img_launcher),
-                          contentDescription = stringResource(R.string.generic_loading)
-                      )
-                      Canvas(modifier = Modifier.width(200.dp).height(8.dp)) {
-                          drawRoundRect(color = Color(0xFF232737), cornerRadius = CornerRadius(size.height / 2))
-                          drawRoundRect(
-                              brush = Brush.horizontalGradient(listOf(Color(0xFF1E78F0), Color(0xFFE12D3C))),
-                              size = Size(size.width * (0.15f + 0.85f * t.value), size.height),
-                              cornerRadius = CornerRadius(size.height / 2)
-                          )
-                      }
-                      Text(text = "Menyiapkan game…", color = Color(0xFFAAB1C5))
-                  }
-              }
-          }
-          '''
-          imports=['animation.core.animateFloat','foundation.Canvas','foundation.layout.height','material3.Text','runtime.getValue','ui.geometry.CornerRadius','ui.geometry.Size','ui.graphics.Brush','ui.graphics.Color','ui.graphics.graphicsLayer']
-          s=s.replace('import androidx.compose.material3.LinearWavyProgressIndicator\n',''.join('import androidx.compose.%s\n'%i for i in imports))
-          open(p,'w',encoding='utf-8').write(s)
-          PY
-      - name: Server list
-        run: |
-          python3 - <<'PY'
-          B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/'
-          kt='''package com.movtery.zalithlauncher.ui.screens.main
+     '''+k,1)
+     k='                    DockButton(R.drawable.ic_settings_filled,'
+     assert k in s
+     s=s.replace(k,'''                    DockButton(R.drawable.ic_image_filled, "Latar", false) {
+                             bgPicker.launch(Unit)
+                         }
+     '''+k,1)
+     open(p,'w',encoding='utf-8').write(s)
+     # animasi loading
+     p=B+'EmptyLoadingScreen.kt'
+     s=open(p,encoding='utf-8').read()
+     s=s[:s.index('@Composable')]
+     s+='''@Composable
+     fun EmptyLoadingScreen(
+         modifier: Modifier = Modifier,
+     ) {
+         val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "bn")
+         val t = anim.animateFloat(
+             initialValue = 0f,
+             targetValue = 1f,
+             animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                 animation = androidx.compose.animation.core.tween(1200),
+                 repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+             ),
+             label = "t"
+         )
+         Box(
+             modifier = modifier.fillMaxSize(),
+             contentAlignment = Alignment.Center,
+         ) {
+             Column(
+                 horizontalAlignment = Alignment.CenterHorizontally,
+                 verticalArrangement = Arrangement.spacedBy(16.dp)
+             ) {
+                 Image(
+                     modifier = Modifier.size(96.dp).graphicsLayer {
+                         scaleX = 1f + 0.12f * t.value
+                         scaleY = 1f + 0.12f * t.value
+                     },
+                     painter = painterResource(R.drawable.img_launcher),
+                     contentDescription = stringResource(R.string.generic_loading)
+                 )
+                 Canvas(modifier = Modifier.width(200.dp).height(8.dp)) {
+                     drawRoundRect(color = Color(0xFF232737), cornerRadius = CornerRadius(size.height / 2))
+                     drawRoundRect(
+                         brush = Brush.horizontalGradient(listOf(Color(0xFF1E78F0), Color(0xFFE12D3C))),
+                         size = Size(size.width * (0.15f + 0.85f * t.value), size.height),
+                         cornerRadius = CornerRadius(size.height / 2)
+                     )
+                 }
+                 Text(text = "Menyiapkan game…", color = Color(0xFFAAB1C5))
+             }
+         }
+     }
+     '''
+     imports=['animation.core.animateFloat','foundation.Canvas','foundation.layout.height','material3.Text','runtime.getValue','ui.geometry.CornerRadius','ui.geometry.Size','ui.graphics.Brush','ui.graphics.Color','ui.graphics.graphicsLayer']
+     s=s.replace('import androidx.compose.material3.LinearWavyProgressIndicator\n',''.join('import androidx.compose.%s\n'%i for i in imports))
+     open(p,'w',encoding='utf-8').write(s)
+     PY
+  - name: Server list
+    run: |
+     python3 - <<'PY'
+     B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/'
+     kt='''package com.movtery.zalithlauncher.ui.screens.main
 
-          import android.content.ClipData
-          import android.content.ClipboardManager
-          import android.content.Context
-          import android.widget.Toast
-          import androidx.compose.foundation.layout.*
-          import androidx.compose.foundation.lazy.LazyColumn
-          import androidx.compose.foundation.lazy.items
-          import androidx.compose.foundation.shape.RoundedCornerShape
-          import androidx.compose.material3.*
-          import androidx.compose.runtime.*
-          import androidx.compose.ui.Alignment
-          import androidx.compose.ui.Modifier
-          import androidx.compose.ui.draw.clip
-          import androidx.compose.ui.graphics.Color
-          import androidx.compose.ui.platform.LocalContext
-          import androidx.compose.ui.text.style.TextOverflow
-          import androidx.compose.ui.unit.dp
-          import coil3.compose.AsyncImage
-          import kotlinx.coroutines.Dispatchers
-          import kotlinx.coroutines.withContext
-          import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import java.net.URLEncoder
+     import android.content.ClipData
+     import android.content.ClipboardManager
+     import android.content.Context
+     import android.widget.Toast
+     import androidx.compose.foundation.layout.*
+     import androidx.compose.foundation.lazy.LazyColumn
+     import androidx.compose.foundation.lazy.items
+     import androidx.compose.foundation.shape.RoundedCornerShape
+     import androidx.compose.material3.*
+     import androidx.compose.runtime.*
+     import androidx.compose.ui.Alignment
+     import androidx.compose.ui.Modifier
+     import androidx.compose.ui.draw.clip
+     import androidx.compose.ui.graphics.Color
+     import androidx.compose.ui.platform.LocalContext
+     import androidx.compose.ui.text.style.TextOverflow
+     import androidx.compose.ui.unit.dp
+     import coil3.compose.AsyncImage
+     import kotlinx.coroutines.Dispatchers
+     import kotlinx.coroutines.withContext
+     import org.json.JSONObject
+     import java.net.HttpURLConnection
+     import java.net.URL
+     import java.net.URLEncoder
 
-          private data class BnServer(val name: String, val summary: String, val icon: String?, val address: String, val online: Int?)
+     private data class BnServer(val name: String, val summary: String, val icon: String?, val address: String, val online: Int?)
 
-          private fun fetchServers(query: String, byPlayers: Boolean, offset: Int): List<BnServer> {
-              val filter = URLEncoder.encode("project_types = minecraft_java_server", "UTF-8")
-              val index = if (byPlayers) "minecraft_java_server.ping.data.players_online" else "relevance"
-              val q = URLEncoder.encode(query, "UTF-8")
-              val url = URL("https://api.modrinth.com/v3/search?new_filters=$filter&index=$index&query=$q&limit=20&offset=$offset")
-              val c = url.openConnection() as HttpURLConnection
-              c.connectTimeout = 15000
-              c.readTimeout = 15000
-              c.setRequestProperty("User-Agent", "irham-eng/BlockNest")
-              try {
-                  if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-                  val hits = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("hits")
-                  return (0 until hits.length()).mapNotNull { i ->
-                      val h = hits.getJSONObject(i)
-                      val server = h.optJSONObject("minecraft_java_server") ?: return@mapNotNull null
-                      val address = server.optString("address")
-                      val data = server.optJSONObject("ping")?.optJSONObject("data")
-                      if (address.isEmpty()) null else BnServer(
-                          name = h.optString("name"),
-                          summary = h.optString("summary"),
-                          icon = if (h.isNull("icon_url")) null else h.optString("icon_url"),
-                          address = address,
-                          online = data?.optInt("players_online")
-                      )
-                  }
-              } finally {
-                  c.disconnect()
-              }
-          }
+     private fun fetchServers(query: String, byPlayers: Boolean, offset: Int): List<BnServer> {
+     val filter = URLEncoder.encode("project_types = minecraft_java_server", "UTF-8")
+     val index = if (byPlayers) "minecraft_java_server.ping.data.players_online" else "relevance"
+     val q = URLEncoder.encode(query, "UTF-8")
+     val url = URL("https://api.modrinth.com/v3/search?new_filters=$filter&index=$index&query=$q&limit=20&offset=$offset")
+     val c = url.openConnection() as HttpURLConnection
+     c.connectTimeout = 15000
+     c.readTimeout = 15000
+     c.setRequestProperty("User-Agent", "irham-eng/BlockNest")
+     try {
+     if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+     val hits = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("hits")
+     return (0 until hits.length()).mapNotNull { i ->
+     val h = hits.getJSONObject(i)
+     val server = h.optJSONObject("minecraft_java_server") ?: return@mapNotNull null
+     val address = server.optString("address")
+     val data = server.optJSONObject("ping")?.optJSONObject("data")
+     if (address.isEmpty()) null else BnServer(
+     name = h.optString("name"),
+     summary = h.optString("summary"),
+     icon = if (h.isNull("icon_url")) null else h.optString("icon_url"),
+     address = address,
+     online = data?.optInt("players_online")
+     )
+     }
+     } finally {
+     c.disconnect()
+     }
+     }
 
-          @Composable
-          fun BlockNestServerList(modifier: Modifier = Modifier) {
-              val context = LocalContext.current
-              var text by remember { mutableStateOf("") }
-              var query by remember { mutableStateOf("") }
-              var byPlayers by remember { mutableStateOf(false) }
-              var page by remember { mutableIntStateOf(0) }
-              var reload by remember { mutableIntStateOf(0) }
-              var loading by remember { mutableStateOf(true) }
-              var error by remember { mutableStateOf<String?>(null) }
-              var servers by remember { mutableStateOf(emptyList<BnServer>()) }
+     @Composable
+     fun BlockNestServerList(modifier: Modifier = Modifier) {
+     val context = LocalContext.current
+     var text by remember { mutableStateOf("") }
+     var query by remember { mutableStateOf("") }
+     var byPlayers by remember { mutableStateOf(false) }
+     var page by remember { mutableIntStateOf(0) }
+     var reload by remember { mutableIntStateOf(0) }
+     var loading by remember { mutableStateOf(true) }
+     var error by remember { mutableStateOf<String?>(null) }
+     var servers by remember { mutableStateOf(emptyList<BnServer>()) }
 
-              LaunchedEffect(query, byPlayers, page, reload) {
-                  loading = true
-                  error = null
-                  val result = withContext(Dispatchers.IO) {
-                      runCatching { fetchServers(query, byPlayers, page * 20) }
-                  }
-                  result.onSuccess { servers = it }
-                  result.onFailure {
-                      servers = emptyList()
-                      error = it.message ?: "Koneksi gagal"
-                  }
-                  loading = false
-              }
+     LaunchedEffect(query, byPlayers, page, reload) {
+     loading = true
+     error = null
+     val result = withContext(Dispatchers.IO) {
+     runCatching { fetchServers(query, byPlayers, page * 20) }
+     }
+     result.onSuccess { servers = it }
+     result.onFailure {
+     servers = emptyList()
+     error = it.message ?: "Koneksi gagal"
+     }
+     loading = false
+     }
 
-              Surface(modifier = modifier, color = Color(0xFF0B0C12), contentColor = Color.White) {
-                  Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                      Row(
-                          horizontalArrangement = Arrangement.spacedBy(8.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                      ) {
-                          OutlinedTextField(
-                              value = text,
-                              onValueChange = { text = it },
-                              modifier = Modifier.weight(1f),
-                              singleLine = true,
-                              placeholder = { Text("Cari server…") }
-                          )
-                          Button(onClick = { page = 0; query = text; reload++ }) { Text("Cari") }
-                          OutlinedButton(onClick = { page = 0; byPlayers = !byPlayers }) {
-                              Text(if (byPlayers) "Pemain online" else "Populer")
-                          }
-                      }
-                      Spacer(Modifier.height(8.dp))
-                      if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                      error?.let { Text("Gagal memuat: $it. Tekan Cari untuk mencoba lagi.") }
-                      key(query, byPlayers, page) {
-                          LazyColumn(
-                              modifier = Modifier.weight(1f),
-                              verticalArrangement = Arrangement.spacedBy(8.dp)
-                          ) {
-                              items(servers) { server ->
-                                  Surface(color = Color(0xFF171A26), contentColor = Color.White, shape = RoundedCornerShape(14.dp)) {
-                                      Row(
-                                          modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                          horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                          verticalAlignment = Alignment.CenterVertically
-                                      ) {
-                                          AsyncImage(
-                                              model = server.icon,
-                                              contentDescription = null,
-                                              modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
-                                          )
-                                          Column(modifier = Modifier.weight(1f)) {
-                                              Text(server.name, style = MaterialTheme.typography.titleSmall)
-                                              Text(server.summary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFFAAB1C5))
-                                              Text(server.online?.let { "● $it online" } ?: server.address, style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
-                                          }
-                                          Button(onClick = {
-                                              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                              clipboard.setPrimaryClip(ClipData.newPlainText("IP", server.address))
-                                              Toast.makeText(context, "IP disalin: ${server.address}", Toast.LENGTH_SHORT).show()
-                                          }) { Text("Salin 
+     Surface(modifier = modifier, color = Color(0xFF0B0C12), contentColor = Color.White) {
+     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+     Row(
+     horizontalArrangement = Arrangement.spacedBy(8.dp),
+     verticalAlignment = Alignment.CenterVertically
+     ) {
+     OutlinedTextField(
+     value = text,
+     onValueChange = { text = it },
+     modifier = Modifier.weight(1f),
+     singleLine = true,
+     placeholder = { Text("Cari server…") }
+     )
+     Button(onClick = { page = 0; query = text; reload++ }) { Text("Cari") }
+     OutlinedButton(onClick = { page = 0; byPlayers = !byPlayers }) {
+     Text(if (byPlayers) "Pemain online" else "Populer")
+     }
+     }
+     Spacer(Modifier.height(8.dp))
+     if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+     error?.let { Text("Gagal memuat: $it. Tekan Cari untuk mencoba lagi.") }
+     key(query, byPlayers, page) {
+     LazyColumn(
+     modifier = Modifier.weight(1f),
+     verticalArrangement = Arrangement.spacedBy(8.dp)
+     ) {
+     items(servers) { server ->
+     Surface(color = Color(0xFF171A26), contentColor = Color.White, shape = RoundedCornerShape(14.dp)) {
+     Row(
+     modifier = Modifier.fillMaxWidth().padding(10.dp),
+     horizontalArrangement = Arrangement.spacedBy(12.dp),
+     verticalAlignment = Alignment.CenterVertically
+     ) {
+     AsyncImage(
+     model = server.icon,
+     contentDescription = null,
+     modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+     )
+     Column(modifier = Modifier.weight(1f)) {
+     Text(server.name, style = MaterialTheme.typography.titleSmall)
+     Text(server.summary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFFAAB1C5))
+     Text(server.online?.let { "● $it online" } ?: server.address, style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
+     }
+     Button(onClick = {
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+     clipboard.setPrimaryClip(ClipData.newPlainText("IP", server.address))
+     Toast.makeText(context, "IP disalin: ${server.address}", Toast.LENGTH_SHORT).show()
+     }) { Text("Salin IP") }
+     }
+     }
+     }
+     item {
+     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+     if (page > 0) OutlinedButton(onClick = { page-- }) { Text("Sebelumnya") }
+     if (servers.size >= 10) OutlinedButton(onClick = { page++ }) { Text("Berikutnya") }
+     }
+     }
+     }
+     }
+     }
+     }
+     }
+     '''
+     open(B+'BlockNestServerList.kt','w',encoding='utf-8').write(kt)
+     p=B+'MainScreen.kt'
+     s=open(p,encoding='utf-8').read()
+     import re
+     s,n=re.subn(r'( +DockButton\(R\.drawable\.[^\n]*\) \{\n)',r'\1                        showServers = false\n',s)
+     assert n==6,n
+     s=s.replace('generic_main_menu), inLauncherScreen) {','generic_main_menu), inLauncherScreen && !showServers) {',1)
+     k='    val dockVm = LocalBackgroundViewModel.current\n'
+     assert k in s
+     s=s.replace(k,'    var showServers by remember { mutableStateOf(false) }\n    androidx.activity.compose.BackHandler(enabled = showServers) { showServers = false }\n'+k,1)
+     k='            }\n\n            Surface(\n                modifier = Modifier.fillMaxWidth().height(56.dp),'
+     assert k in s
+     s=s.replace(k,'\n                if (showServers) BlockNestServerList(Modifier.fillMaxSize())\n'+k,1)
+     k='                    DockButton(R.drawable.ic_group_filled,'
+     s=s.replace(k,'''                    DockButton(R.drawable.ic_public_filled, "Server", showServers) {
+                             showServers = true
+                         }
+     '''+k,1)
+     open(p,'w',encoding='utf-8').write(s)
+     PY
+  - name: Build
+    env:
+     CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+    run: |
+     chmod +x gradlew
+     ./gradlew ZalithLauncher:assembleRelease -Darch=arm64
+  - uses: actions/upload-artifact@v7
+    with:
+     path: ZalithLauncher/build/outputs/apk/release/*.apk
+     archive: false
+     
