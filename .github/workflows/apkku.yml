@@ -189,14 +189,140 @@ jobs:
           s=s.replace('import androidx.compose.material3.LinearWavyProgressIndicator\n',''.join('import androidx.compose.%s\n'%i for i in imports))
           open(p,'w',encoding='utf-8').write(s)
           PY
-      - name: Build
-        env:
-          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      - name: Server list
         run: |
-          chmod +x gradlew
-          ./gradlew ZalithLauncher:assembleRelease -Darch=arm64
-      - uses: actions/upload-artifact@v7
-        with:
-          path: ZalithLauncher/build/outputs/apk/release/*.apk
-          archive: false
-          
+          python3 - <<'PY'
+          B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/'
+          kt='''package com.movtery.zalithlauncher.ui.screens.main
+
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
+          import android.widget.Toast
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import coil3.compose.AsyncImage
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.withContext
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.net.URLEncoder
+
+          private data class BnServer(val name: String, val summary: String, val icon: String?, val address: String, val online: Int?)
+
+          private fun fetchServers(query: String, byPlayers: Boolean, offset: Int): List<BnServer> {
+              val filter = URLEncoder.encode("project_types = minecraft_java_server", "UTF-8")
+              val index = if (byPlayers) "minecraft_java_server.ping.data.players_online" else "relevance"
+              val q = URLEncoder.encode(query, "UTF-8")
+              val url = URL("https://api.modrinth.com/v3/search?new_filters=$filter&index=$index&query=$q&limit=20&offset=$offset")
+              val c = url.openConnection() as HttpURLConnection
+              c.connectTimeout = 15000
+              c.readTimeout = 15000
+              c.setRequestProperty("User-Agent", "irham-eng/BlockNest")
+              try {
+                  if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+                  val hits = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).getJSONArray("hits")
+                  return (0 until hits.length()).mapNotNull { i ->
+                      val h = hits.getJSONObject(i)
+                      val server = h.optJSONObject("minecraft_java_server") ?: return@mapNotNull null
+                      val address = server.optString("address")
+                      val data = server.optJSONObject("ping")?.optJSONObject("data")
+                      if (address.isEmpty()) null else BnServer(
+                          name = h.optString("name"),
+                          summary = h.optString("summary"),
+                          icon = if (h.isNull("icon_url")) null else h.optString("icon_url"),
+                          address = address,
+                          online = data?.optInt("players_online")
+                      )
+                  }
+              } finally {
+                  c.disconnect()
+              }
+          }
+
+          @Composable
+          fun BlockNestServerList(modifier: Modifier = Modifier) {
+              val context = LocalContext.current
+              var text by remember { mutableStateOf("") }
+              var query by remember { mutableStateOf("") }
+              var byPlayers by remember { mutableStateOf(false) }
+              var page by remember { mutableIntStateOf(0) }
+              var reload by remember { mutableIntStateOf(0) }
+              var loading by remember { mutableStateOf(true) }
+              var error by remember { mutableStateOf<String?>(null) }
+              var servers by remember { mutableStateOf(emptyList<BnServer>()) }
+
+              LaunchedEffect(query, byPlayers, page, reload) {
+                  loading = true
+                  error = null
+                  val result = withContext(Dispatchers.IO) {
+                      runCatching { fetchServers(query, byPlayers, page * 20) }
+                  }
+                  result.onSuccess { servers = it }
+                  result.onFailure {
+                      servers = emptyList()
+                      error = it.message ?: "Koneksi gagal"
+                  }
+                  loading = false
+              }
+
+              Surface(modifier = modifier, color = Color(0xFF0B0C12), contentColor = Color.White) {
+                  Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                      Row(
+                          horizontalArrangement = Arrangement.spacedBy(8.dp),
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+                          OutlinedTextField(
+                              value = text,
+                              onValueChange = { text = it },
+                              modifier = Modifier.weight(1f),
+                              singleLine = true,
+                              placeholder = { Text("Cari server…") }
+                          )
+                          Button(onClick = { page = 0; query = text; reload++ }) { Text("Cari") }
+                          OutlinedButton(onClick = { page = 0; byPlayers = !byPlayers }) {
+                              Text(if (byPlayers) "Pemain online" else "Populer")
+                          }
+                      }
+                      Spacer(Modifier.height(8.dp))
+                      if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                      error?.let { Text("Gagal memuat: $it. Tekan Cari untuk mencoba lagi.") }
+                      key(query, byPlayers, page) {
+                          LazyColumn(
+                              modifier = Modifier.weight(1f),
+                              verticalArrangement = Arrangement.spacedBy(8.dp)
+                          ) {
+                              items(servers) { server ->
+                                  Surface(color = Color(0xFF171A26), contentColor = Color.White, shape = RoundedCornerShape(14.dp)) {
+                                      Row(
+                                          modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                          horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                          verticalAlignment = Alignment.CenterVertically
+                                      ) {
+                                          AsyncImage(
+                                              model = server.icon,
+                                              contentDescription = null,
+                                              modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+                                          )
+                                          Column(modifier = Modifier.weight(1f)) {
+                                              Text(server.name, style = MaterialTheme.typography.titleSmall)
+                                              Text(server.summary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(0xFFAAB1C5))
+                                              Text(server.online?.let { "● $it online" } ?: server.address, style = MaterialTheme.typography.labelSmall, color = Color(0xFF4ADE80))
+                                          }
+                                          Button(onClick = {
+                                              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                              clipboard.setPrimaryClip(ClipData.newPlainText("IP", server.address))
+                                              Toast.makeText(context, "IP disalin: ${server.address}", Toast.LENGTH_SHORT).show()
+                                          }) { Text("Salin 
