@@ -63,3 +63,39 @@ def settings(s):
     return s.replace(old, 'intSetting("launcherBackgroundOpacity", 55,')
 
 edit('setting/LauncherSettings.kt', settings)
+
+# 5. bahasa bawaan Inggris (tetap bisa diganti di pengaturan)
+def language(s):
+    old = 'enumSetting("launcherLanguage", AppLanguage.FOLLOW_SYSTEM)'
+    assert old in s
+    return s.replace(old, 'enumSetting("launcherLanguage", AppLanguage.ENGLISH)')
+
+edit('setting/LauncherSettings.kt', language)
+
+def apply_at_start(s):
+    k = '    LaunchedEffect(Unit) {\n'
+    assert k in s
+    return s.replace(k, k + '        com.movtery.zalithlauncher.setting.enums.applyLanguage(LauncherSettings.launcherLanguage.state)\n', 1)
+
+edit('ui/screens/content/LauncherScreen.kt', apply_at_start)
+
+# 6. teks tambahan BlockNest ke bahasa Inggris
+texts = {
+    'ui/screens/main/MainScreen.kt': [('"Latar"', '"Background"')],
+    'ui/screens/EmptyLoadingScreen.kt': [('"Menyiapkan game…"', '"Preparing game…"')],
+    'ui/screens/content/LauncherScreen.kt': [('"Luncurkan"', '"Launch"')],
+    'ui/screens/main/BlockNestServerList.kt': [
+        ('Cari server…', 'Search servers…'), ('Text("Cari")', 'Text("Search")'),
+        ('"Pemain online" else "Populer"', '"Players online" else "Popular"'),
+        ('Gagal memuat: $it. Tekan Cari untuk mencoba lagi.', 'Failed to load: $it. Tap Search to retry.'),
+        ('"Koneksi gagal"', '"Connection failed"'), ('IP disalin:', 'IP copied:'),
+        ('"Salin IP"', '"Copy IP"'), ('"Sebelumnya"', '"Previous"'), ('"Berikutnya"', '"Next"'),
+    ],
+}
+for path, pairs in texts.items():
+    def translate(s, pairs=pairs):
+        for old, new in pairs:
+            assert old in s, old
+            s = s.replace(old, new)
+        return s
+    edit(path, translate)
