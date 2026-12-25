@@ -107,6 +107,88 @@ jobs:
           '''
           open(p,'w',encoding='utf-8').write(s)
           PY
+      - name: Latar dan loading
+        run: |
+          python3 - <<'PY'
+          B='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/'
+          # tombol ganti background di menu bawah
+          p=B+'main/MainScreen.kt'
+          s=open(p,encoding='utf-8').read()
+          if 'import kotlinx.coroutines.launch\n' not in s:
+              s=s.replace('\n@Composable\nfun MainScreen(','import kotlinx.coroutines.launch\n\n@Composable\nfun MainScreen(',1)
+          k='    Surface(\n        modifier = Modifier.fillMaxSize(),'
+          assert k in s
+          s=s.replace(k,'''    val dockVm = LocalBackgroundViewModel.current
+              val dockContext = androidx.compose.ui.platform.LocalContext.current
+              val dockScope = androidx.compose.runtime.rememberCoroutineScope()
+              val bgPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                  contract = com.movtery.zalithlauncher.contract.MediaPickerContract(allowImages = true, allowVideos = true, allowMultiple = false)
+              ) { result ->
+                  val uri = result?.firstOrNull()
+                  if (uri != null) dockScope.launch {
+                      runCatching { dockVm?.import(dockContext, uri) }.onFailure { dockVm?.delete() }
+                  }
+              }
+
+          '''+k,1)
+          k='                    DockButton(R.drawable.ic_settings_filled,'
+          assert k in s
+          s=s.replace(k,'''                    DockButton(R.drawable.ic_image_filled, "Latar", false) {
+                                  bgPicker.launch(Unit)
+                              }
+          '''+k,1)
+          open(p,'w',encoding='utf-8').write(s)
+          # animasi loading
+          p=B+'EmptyLoadingScreen.kt'
+          s=open(p,encoding='utf-8').read()
+          s=s[:s.index('@Composable')]
+          s+='''@Composable
+          fun EmptyLoadingScreen(
+              modifier: Modifier = Modifier,
+          ) {
+              val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "bn")
+              val t = anim.animateFloat(
+                  initialValue = 0f,
+                  targetValue = 1f,
+                  animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                      animation = androidx.compose.animation.core.tween(1200),
+                      repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                  ),
+                  label = "t"
+              )
+              Box(
+                  modifier = modifier.fillMaxSize(),
+                  contentAlignment = Alignment.Center,
+              ) {
+                  Column(
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(16.dp)
+                  ) {
+                      Image(
+                          modifier = Modifier.size(96.dp).graphicsLayer {
+                              scaleX = 1f + 0.12f * t.value
+                              scaleY = 1f + 0.12f * t.value
+                          },
+                          painter = painterResource(R.drawable.img_launcher),
+                          contentDescription = stringResource(R.string.generic_loading)
+                      )
+                      Canvas(modifier = Modifier.width(200.dp).height(8.dp)) {
+                          drawRoundRect(color = Color(0xFF232737), cornerRadius = CornerRadius(size.height / 2))
+                          drawRoundRect(
+                              brush = Brush.horizontalGradient(listOf(Color(0xFF1E78F0), Color(0xFFE12D3C))),
+                              size = Size(size.width * (0.15f + 0.85f * t.value), size.height),
+                              cornerRadius = CornerRadius(size.height / 2)
+                          )
+                      }
+                      Text(text = "Menyiapkan game…", color = Color(0xFFAAB1C5))
+                  }
+              }
+          }
+          '''
+          imports=['foundation.Canvas','foundation.layout.height','material3.Text','runtime.getValue','ui.geometry.CornerRadius','ui.geometry.Size','ui.graphics.Brush','ui.graphics.Color','ui.graphics.graphicsLayer']
+          s=s.replace('import androidx.compose.material3.LinearWavyProgressIndicator\n',''.join('import androidx.compose.%s\n'%i for i in imports))
+          open(p,'w',encoding='utf-8').write(s)
+          PY
       - name: Build
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
