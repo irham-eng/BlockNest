@@ -38,6 +38,75 @@ jobs:
           sed -i '/_authServers.addAll(loadedServers)$/a\            val ely = "https://authserver.ely.by/api/authlib-injector"\n            if (_authServers.none { it.baseUrl.trimEnd('"'"'/'"'"') == ely }) _authServers.add(AuthServer(ely, "Ely.by", "https://account.ely.by/register"))' $J/game/account/AccountsManager.kt
           sed -i '/enumSetting("search[A-Za-z]*Platform"/s/Platform.CURSEFORGE/Platform.MODRINTH/' $J/setting/MiscSettings.kt
           sed -i '/items(authServers)/,/IconButton(/s/icon = {$/icon = {\n                                        if (server.serverName == "Ely.by") Icon(painterResource(R.drawable.ic_login), null, Modifier.size(22.dp)) else/' $J/ui/screens/content/elements/AccountElements.kt
+      - name: Menu bawah
+        run: |
+          python3 - <<'PY'
+          p='ZalithLauncher/src/main/java/com/movtery/zalithlauncher/ui/screens/main/MainScreen.kt'
+          s=open(p,encoding='utf-8').read()
+          # 1. hapus tombol kanan atas
+          a=s.index('                IconButton(\n                    onClick = openFileManager')
+          m=s.index('@Composable\nprivate fun TopBarRailItem')
+          z=s.index('selected = inSettingsScreen',a)
+          z=s.index('\n                )\n',z)+len('\n                )\n')
+          s=s[:a]+s[z:]
+          # 2. panggil menu bawah
+          k='\n            Box(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .weight(1f)\n'
+          i=s.index(k)
+          j=s.index('                    changeTasksExpandedState()\n                }\n            }\n',i)+len('                    changeTasksExpandedState()\n                }\n            }\n')
+          call='''
+                      Surface(
+                          modifier = Modifier.fillMaxWidth().height(56.dp),
+                          color = cardColor(),
+                          contentColor = onCardColor()
+                      ) {
+                          Row(modifier = Modifier.fillMaxSize()) {
+                              DockButton(R.drawable.ic_home_filled, stringResource(R.string.generic_main_menu), inLauncherScreen) {
+                                  toMainScreen()
+                              }
+                              DockButton(R.drawable.ic_download_2_filled, stringResource(R.string.generic_download), mainScreenKey is NestedNavKey.Download) {
+                                  if (mainScreenKey !is NestedNavKey.Download) screenBackStackModel.navigateToDownload()
+                              }
+                              DockButton(R.drawable.ic_folder_filled, "File", false) {
+                                  eventViewModel.sendEvent(EventViewModel.Event.OpenFileManager(rootPath = PathManager.DIR_FILES_EXTERNAL.absolutePath))
+                              }
+                              DockButton(R.drawable.ic_group_filled, stringResource(R.string.terracotta), mainScreenKey is NormalNavKey.Multiplayer) {
+                                  if (mainScreenKey !is NormalNavKey.Multiplayer) screenBackStackModel.mainScreen.removeAndNavigateTo(
+                                      removes = screenBackStackModel.clearBeforeNavKeys,
+                                      screenKey = NormalNavKey.Multiplayer
+                                  )
+                              }
+                              DockButton(R.drawable.ic_settings_filled, stringResource(R.string.generic_setting), mainScreenKey is NestedNavKey.Settings) {
+                                  if (mainScreenKey !is NestedNavKey.Settings) screenBackStackModel.mainScreen.removeAndNavigateTo(
+                                      removes = screenBackStackModel.clearBeforeNavKeys,
+                                      screenKey = screenBackStackModel.settingsScreen
+                                  )
+                              }
+                          }
+                      }
+          '''
+          s=s[:j]+call+s[j:]
+          # 3. komponen tombol
+          s+='''
+          @Composable
+          private fun androidx.compose.foundation.layout.RowScope.DockButton(
+              icon: Int,
+              label: String,
+              selected: Boolean,
+              onClick: () -> Unit
+          ) {
+              val color = if (selected) Color(0xFF4D96FF) else onCardColor()
+              Column(
+                  modifier = Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center
+              ) {
+                  Icon(modifier = Modifier.size(22.dp), painter = painterResource(icon), contentDescription = null, tint = color)
+                  Text(text = label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+              }
+          }
+          '''
+          open(p,'w',encoding='utf-8').write(s)
+          PY
       - name: Build
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
