@@ -3,6 +3,8 @@ on: workflow_dispatch
 jobs:
  build:
   runs-on: ubuntu-latest
+  permissions:
+   contents: write
   steps:
   - uses: actions/checkout@v6
     with:
@@ -373,3 +375,7 @@ jobs:
     with:
      path: ZalithLauncher/build/outputs/apk/release/*.apk
      archive: false
+  - name: Rilis APK
+    env:
+     GH_TOKEN: ${{ github.token }}
+    run: gh release create "bn-$GITHUB_RUN_NUMBER" ZalithLauncher/build/outputs/apk/release/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BlockNest $GITHUB_RUN_NUMBER" --notes "Source code $GITHUB_SHA" --latest
