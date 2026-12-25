@@ -75,7 +75,7 @@ edit('setting/LauncherSettings.kt', language)
 def apply_at_start(s):
     k = '    LaunchedEffect(Unit) {\n'
     assert k in s
-    return s.replace(k, k + '        com.movtery.zalithlauncher.setting.enums.applyLanguage(LauncherSettings.launcherLanguage.state)\n', 1)
+    return s.replace(k, k + '        com.movtery.zalithlauncher.setting.enums.applyLanguage(LauncherSettings.launcherLanguage.getValue())\n', 1)
 
 edit('ui/screens/content/LauncherScreen.kt', apply_at_start)
 
