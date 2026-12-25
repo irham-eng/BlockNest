@@ -185,7 +185,7 @@ jobs:
               }
           }
           '''
-          imports=['foundation.Canvas','foundation.layout.height','material3.Text','runtime.getValue','ui.geometry.CornerRadius','ui.geometry.Size','ui.graphics.Brush','ui.graphics.Color','ui.graphics.graphicsLayer']
+          imports=['animation.core.animateFloat','foundation.Canvas','foundation.layout.height','material3.Text','runtime.getValue','ui.geometry.CornerRadius','ui.geometry.Size','ui.graphics.Brush','ui.graphics.Color','ui.graphics.graphicsLayer']
           s=s.replace('import androidx.compose.material3.LinearWavyProgressIndicator\n',''.join('import androidx.compose.%s\n'%i for i in imports))
           open(p,'w',encoding='utf-8').write(s)
           PY
