@@ -12,35 +12,6 @@ def screen(s):
     a = s.index('            BackgroundCard(\n                modifier = Modifier\n                    .fillMaxWidth()\n                    .guideNode(\n                        key = GuideKeys.Main.Step.Account,')
     b = s.index('            val isRefreshing by', a)
     s = s[:a] + s[b:]
-    # 2. pasang di kiri atas
-    k = '            CompositionLocalProvider(LocalActionMenuDrag provides dragState) {'
-    assert k in s
-    card = '''            BackgroundCard(
-                modifier = Modifier
-                    .align(if (dockedSide == ActionMenuSide.START) Alignment.TopEnd else Alignment.TopStart)
-                    .padding(12.dp)
-                    .width(240.dp)
-                    .guideNode(
-                        key = GuideKeys.Main.Step.Account,
-                        holeShape = MaterialTheme.shapes.extraLarge,
-                        preferSide = GuideSide.Below
-                    ),
-                shape = MaterialTheme.shapes.extraLarge,
-                onClick = toAccountManageScreen,
-            ) {
-                AccountAvatarRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    avatarSize = 38.dp,
-                    placeholderSize = 34.dp,
-                    textSpacer = 0.dp,
-                )
-            }
-
-'''
-    s = s.replace(k, card + k, 1)
-    k = '                            .weight(ContentWeight)\n'
-    assert k in s
-    s = s.replace(k, k + '                            .padding(top = 72.dp)\n', 1)
     # 3. tombol Luncurkan
     a = s.index('            ScalingIconButton(\n                modifier = Modifier.padding(end = 8.dp),')
     b = s.index('\n        }\n    }\n}\n', a)
@@ -99,3 +70,98 @@ for path, pairs in texts.items():
             s = s.replace(old, new)
         return s
     edit(path, translate)
+
+# 7. akun menggantikan tulisan "BlockNest" di bilah atas
+def title(s):
+    a = s.index('                if (parent == null) {\n                    if (festivals.isEmpty()) {')
+    b = s.index('                } else {\n                    val titleText', a)
+    s = s[:a] + '                if (parent == null) {\n                    BlockNestAccountChip(onAccountClick)\n' + s[b:]
+    k = '    changeExpandedState: () -> Unit,\n) {'
+    assert k in s
+    s = s.replace(k, '    changeExpandedState: () -> Unit,\n    onAccountClick: () -> Unit,\n) {', 1)
+    k = '                mainScreenKey = mainScreenKey,\n                inLauncherScreen = inLauncherScreen,\n'
+    assert k in s
+    s = s.replace(k, k + """                onAccountClick = {
+                    showServers = false
+                    screenBackStackModel.mainScreen.navigateTo(
+                        screenKey = NestedNavKey.AccountManager(com.movtery.zalithlauncher.ui.screens.content.FirstLoginMenu.NONE),
+                        useClassEquality = true
+                    )
+                },
+""", 1)
+    return s + """
+@Composable
+private fun BlockNestAccountChip(onClick: () -> Unit) {
+    val current by com.movtery.zalithlauncher.game.account.AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    val account = current
+    Row(
+        modifier = Modifier
+            .guideNode(
+                key = com.movtery.zalithlauncher.ui.guide.GuideKeys.Main.Step.Account,
+                holeShape = MaterialTheme.shapes.extraLarge,
+                preferSide = com.movtery.guide.GuideSide.Below
+            )
+            .clip(MaterialTheme.shapes.extraLarge)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (account != null) {
+            com.movtery.zalithlauncher.ui.screens.content.elements.PlayerFace(account = account, avatarSize = 28.dp)
+        }
+        Text(text = account?.username ?: "Add account", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+    }
+}
+"""
+
+def title_imports(s):
+    s = title(s)
+    for name in ('androidx.lifecycle.compose.collectAsStateWithLifecycle', 'com.movtery.guide.guideNode'):
+        if 'import %s\n' % name not in s:
+            s = s.replace('\nimport ', '\nimport %s\nimport ' % name, 1)
+    return s
+
+edit('ui/screens/main/MainScreen.kt', title_imports)
+
+# 8. sudut kartu versi dibuat bulat
+def corners(s):
+    for pos, shape in (('BottomStart', 'topStart = 28.dp, topEnd = 4.dp, bottomEnd = 4.dp, bottomStart = 28.dp'),
+                       ('BottomEnd', 'topStart = 4.dp, topEnd = 28.dp, bottomEnd = 28.dp, bottomStart = 4.dp')):
+        old = 'rememberSettingsCardShape(CardPosition.%s)' % pos
+        assert old in s
+        s = s.replace(old, 'androidx.compose.foundation.shape.RoundedCornerShape(%s)' % shape)
+    s, n = re.subn(r'val bottomShape = [^\n]+', 'val bottomShape = MaterialTheme.shapes.extraLarge', s)
+    assert n == 1, n
+    return s
+
+edit('ui/screens/content/LauncherScreen.kt', corners)
+
+# 9. kotak pencarian server lebih ringkas
+def search(s):
+    s, n = re.subn(r'Modifier\.weight\(1f\),(\n *singleLine)', r'Modifier.weight(1f).height(52.dp),\1', s)
+    assert n == 1, n
+    for old, new in (('Spacer(Modifier.height(8.dp))', 'Spacer(Modifier.height(4.dp))'),
+                     ('padding(10.dp)', 'padding(horizontal = 10.dp, vertical = 6.dp)')):
+        assert old in s, old
+        s = s.replace(old, new)
+    return s
+
+edit('ui/screens/main/BlockNestServerList.kt', search)
+
+# 10. tombol About mengarah ke BlockNest, matikan cek update milik Zalith
+def about(s):
+    for old, new in (('onClick = checkUpdate\n', 'onClick = { openLink("https://github.com/irham-eng/BlockNest/releases/latest") }\n'),
+                     ('openLink(URL_PROJECT) }', 'openLink("https://github.com/irham-eng/BlockNest") }')):
+        assert old in s, old
+        s = s.replace(old, new)
+    return s
+
+edit('ui/screens/content/settings/AboutInfoScreen.kt', about)
+
+def no_auto_update(s):
+    old = 'launcherUpgradeViewModel.checkOnAppStart()'
+    assert old in s
+    return s.replace(old, 'Unit')
+
+edit('ui/activities/MainActivity.kt', no_auto_update)
