@@ -465,3 +465,67 @@ prefs.edit().putStringSet("favs", favs).apply()
     return s
 
 edit(PKG + 'BlockNestServerList.kt', favorites)
+
+# tampilan menu bawah: kapsul membulat, tombol aktif berwarna cyan
+def bright_dock(s):
+    def rep(a, b):
+        nonlocal s
+        assert s.count(a) == 1, (a, s.count(a))
+        s = s.replace(a, b)
+    rep('modifier = Modifier.fillMaxWidth().height(56.dp),',
+        'modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(56.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),')
+    rep('val color = if (selected) Color(0xFF4D96FF) else onCardColor()',
+        'val color = if (selected) Color(0xFF06283D) else onCardColor()')
+    rep('modifier = Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick),',
+        'modifier = Modifier.weight(1f).fillMaxHeight().padding(4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(if (selected) Color(0xFF5FE1F5) else Color.Transparent).clickable(onClick = onClick),')
+    head, rest = s.split('\n', 1)
+    imports = ['import androidx.compose.foundation.background', 'import androidx.compose.foundation.layout.padding', 'import androidx.compose.ui.draw.clip']
+    return head + '\n' + ''.join('\n' + i for i in imports if i + '\n' not in rest) + '\n' + rest
+
+edit(PKG + 'MainScreen.kt', bright_dock)
+
+# pasang latar Natal baru, sekali saja
+edit('path/PathManager.kt', lambda s: s.replace('"bg_done"', '"bg_aurora"'))
+
+# salju tertiup angin di halaman utama
+snow_kt = '''package com.movtery.zalithlauncher.ui.screens.main
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import kotlin.math.sin
+import kotlin.random.Random
+
+private class Flake(val x: Float, val y: Float, val speed: Float, val size: Float, val phase: Float)
+
+@Composable
+fun BlockNestSnow(modifier: Modifier = Modifier) {
+    val flakes = remember { List(90) { Flake(Random.nextFloat(), Random.nextFloat(), 0.04f + Random.nextFloat() * 0.08f, 1.5f + Random.nextFloat() * 2.5f, Random.nextFloat() * 6.28f) } }
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) withFrameNanos { time = (it - start) / 1_000_000_000f }
+    }
+    // Canvas tidak menangkap sentuhan, jadi tombol tetap bisa ditekan
+    Canvas(modifier = modifier) {
+        val wind = 0.06f * time + 0.025f * sin(time * 0.5f)
+        flakes.forEach { f ->
+            val y = (f.y + f.speed * time) % 1f
+            val x = (f.x + wind * (0.5f + f.speed * 6f) + 0.01f * sin(time * 2f + f.phase)) % 1f
+            val s = f.size * density
+            drawRect(Color.White.copy(alpha = 0.85f), Offset((if (x < 0f) x + 1f else x) * size.width, y * size.height), Size(s, s))
+        }
+    }
+}
+'''
+open(J + PKG + 'BlockNestSnow.kt', 'w', encoding='utf-8').write(snow_kt)
+
+def snow(s):
+    k = 'if (showServers) BlockNestServerList(Modifier.fillMaxSize())\n'
+    assert s.count(k) == 1
+    return s.replace(k, k + '                if (inLauncherScreen && !showServers && !showProfile) BlockNestSnow(Modifier.fillMaxSize())\n')
+
+edit(PKG + 'MainScreen.kt', snow)
