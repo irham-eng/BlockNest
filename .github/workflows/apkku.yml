@@ -370,12 +370,17 @@ jobs:
      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
     run: |
      chmod +x gradlew
+     mkdir -p out
      ./gradlew ZalithLauncher:assembleRelease -Darch=arm64
+     cp ZalithLauncher/build/outputs/apk/release/*.apk out/
+     ./gradlew ZalithLauncher:assembleRelease -Darch=arm
+     cp ZalithLauncher/build/outputs/apk/release/*.apk out/
+     ls -l out
   - uses: actions/upload-artifact@v7
     with:
-     path: ZalithLauncher/build/outputs/apk/release/*.apk
-     archive: false
+     path: out/*.apk
   - name: Rilis APK
     env:
      GH_TOKEN: ${{ github.token }}
-    run: gh release create "bn-$GITHUB_RUN_NUMBER" ZalithLauncher/build/outputs/apk/release/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BlockNest $GITHUB_RUN_NUMBER" --notes "Source code $GITHUB_SHA" --latest
+    run: gh release create "bn-$GITHUB_RUN_NUMBER" out/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BlockNest $GITHUB_RUN_NUMBER" --notes "Source code $GITHUB_SHA" --latest
+    
