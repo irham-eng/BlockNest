@@ -478,9 +478,11 @@ def bright_dock(s):
         'val color = if (selected) Color(0xFF06283D) else onCardColor()')
     rep('modifier = Modifier.weight(1f).fillMaxHeight().clickable(onClick = onClick),',
         'modifier = Modifier.weight(1f).fillMaxHeight().padding(4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(if (selected) Color(0xFF5FE1F5) else Color.Transparent).clickable(onClick = onClick),')
-    head, rest = s.split('\n', 1)
+    # taruh sebelum import pertama, bukan di dalam komentar lisensi
     imports = ['import androidx.compose.foundation.background', 'import androidx.compose.foundation.layout.padding', 'import androidx.compose.ui.draw.clip']
-    return head + '\n' + ''.join('\n' + i for i in imports if i + '\n' not in rest) + '\n' + rest
+    add = ''.join(i + '\n' for i in imports if '\n' + i + '\n' not in s)
+    at = s.index('\nimport ') + 1
+    return s[:at] + add + s[at:]
 
 edit(PKG + 'MainScreen.kt', bright_dock)
 
