@@ -165,3 +165,303 @@ def no_auto_update(s):
     return s.replace(old, 'Unit')
 
 edit('ui/activities/MainActivity.kt', no_auto_update)
+
+# 11. Profile, Kode Teman, dan favorit server (semua tersimpan di HP)
+PKG = 'ui/screens/main/'
+# Isi dua nilai ini dari proyek Firebase milikmu
+FIREBASE_DB_URL = 'https://blocknest-launcher-default-rtdb.asia-southeast1.firebasedatabase.app'   # contoh: https://nama-proyek-default-rtdb.firebaseio.com
+FIREBASE_API_KEY = 'AIzaSyCLFHG02fm_AvUesNcPAsYaX1epSmkQz8Q'  # Web API Key di Project settings
+
+# ikon orang untuk tombol Profile
+open('ZalithLauncher/src/main/res/drawable/ic_bn_person.xml', 'w', encoding='utf-8').write(
+    '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" '
+    'android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" '
+    'android:pathData="M12,12a4,4 0,1 0,0 -8a4,4 0,0 0,0 8zM12,14c-2.7,0 -8,1.3 -8,4v2h16v-2c0,-2.7 -5.3,-4 -8,-4z"/></vector>')
+
+kt = '''package com.movtery.zalithlauncher.ui.screens.main
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.ui.screens.content.elements.PlayerFace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.SecureRandom
+
+private const val DB = "__DB__"
+private const val KEY = "__KEY__"
+private val online get() = DB.isNotBlank() && KEY.isNotBlank()
+
+private fun http(method: String, url: String, body: String? = null, type: String = "application/json"): String {
+    val c = URL(url).openConnection() as HttpURLConnection
+    c.connectTimeout = 15000
+    c.readTimeout = 15000
+    c.requestMethod = method
+    try {
+        if (body != null) {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", type)
+            c.outputStream.use { it.write(body.toByteArray()) }
+        }
+        if (c.responseCode !in 200..299) error("HTTP " + c.responseCode)
+        return c.inputStream.bufferedReader().use { it.readText() }
+    } finally {
+        c.disconnect()
+    }
+}
+
+private fun newCode(): String {
+    val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val random = SecureRandom()
+    val s = (1..8).map { chars[random.nextInt(chars.length)] }.joinToString("")
+    return s.take(4) + "-" + s.drop(4)
+}
+
+// login anonim, lalu simpan nama dan IP di bawah kode milik sendiri
+private fun publish(context: Context, name: String, ip: String, bio: String): String {
+    val prefs = context.getSharedPreferences("blocknest", Context.MODE_PRIVATE)
+    var refresh = prefs.getString("refresh", null)
+    val token: String
+    val uid: String
+    if (refresh == null) {
+        val r = JSONObject(http("POST", "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + KEY, JSONObject().put("returnSecureToken", true).toString()))
+        token = r.getString("idToken")
+        uid = r.getString("localId")
+        refresh = r.getString("refreshToken")
+    } else {
+        val r = JSONObject(http("POST", "https://securetoken.googleapis.com/v1/token?key=" + KEY, "grant_type=refresh_token&refresh_token=" + refresh, "application/x-www-form-urlencoded"))
+        token = r.getString("id_token")
+        uid = r.getString("user_id")
+        refresh = r.getString("refresh_token")
+    }
+    prefs.edit().putString("refresh", refresh).apply()
+    val code = prefs.getString("code", null) ?: newCode()
+    http("PUT", DB.trimEnd('/') + "/u/" + code + ".json?auth=" + token, JSONObject().put("o", uid).put("n", name).put("ip", ip).put("b", bio).toString())
+    prefs.edit().putString("code", code).apply()
+    return code
+}
+
+private fun lookup(code: String): Triple<String, String, String>? {
+    val text = http("GET", DB.trimEnd('/') + "/u/" + code + ".json")
+    if (text.trim() == "null") return null
+    val o = JSONObject(text)
+    return Triple(o.optString("n"), o.optString("ip"), o.optString("b"))
+}
+
+private fun copyText(context: Context, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("BlockNest", text))
+    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+fun BlockNestProfile(onSwitchAccount: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("blocknest", Context.MODE_PRIVATE) }
+    val current by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    val account = current
+    val name = account?.username ?: "Player"
+    var bio by remember { mutableStateOf(prefs.getString("bio", "") ?: "") }
+    var myIp by remember { mutableStateOf(prefs.getString("myIp", "") ?: "") }
+    var myCode by remember { mutableStateOf(prefs.getString("code", "") ?: "") }
+    var codes by remember { mutableStateOf(prefs.getStringSet("friendCodes", emptySet())?.toSet() ?: emptySet()) }
+    var friends by remember { mutableStateOf(mapOf<String, Triple<String, String, String>>()) }
+    var status by remember { mutableStateOf(if (online) "" else "Online friends are not set up yet") }
+    var editing by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(name, myIp, bio) {
+        if (online) runCatching { withContext(Dispatchers.IO) { publish(context, name, myIp, bio) } }
+            .onSuccess { myCode = it; status = "" }
+            .onFailure { status = "Connection failed" }
+    }
+    LaunchedEffect(codes) {
+        if (online) codes.forEach { code ->
+            runCatching { withContext(Dispatchers.IO) { lookup(code) } }
+                .onSuccess { if (it != null) friends = friends + (code to it) }
+        }
+    }
+    fun saveCodes(set: Set<String>) {
+        codes = set
+        prefs.edit().putStringSet("friendCodes", set).apply()
+    }
+
+    Surface(modifier = modifier, color = Color(0xFF0B0C12), contentColor = Color.White) {
+        Row(modifier = Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(modifier = Modifier.width(280.dp).fillMaxHeight(), color = Color(0xFF13234A), contentColor = Color.White, shape = RoundedCornerShape(24.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (account != null) PlayerFace(account = account, avatarSize = 56.dp)
+                        Column {
+                            Text(name, style = MaterialTheme.typography.titleLarge)
+                            if (bio.isNotBlank()) Text(bio, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text("My server: " + myIp.ifBlank { "not set" })
+                    Text("My code: " + myCode.ifBlank { "-" }, style = MaterialTheme.typography.titleMedium)
+                    if (status.isNotBlank()) Text(status, color = Color(0xFFFACC15), style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = myCode.isNotBlank(), onClick = { copyText(context, myCode) }) { Text("Copy code") }
+                        OutlinedButton(onClick = { editing = true }) { Text("Edit") }
+                    }
+                    OutlinedButton(onClick = onSwitchAccount) { Text("Switch account") }
+                }
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Friends", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Button(enabled = online, onClick = { adding = true }) { Text("+ Add friend") }
+                }
+                if (codes.isEmpty()) Text("No friends yet.", color = Color(0xFFAAB1C5))
+                codes.sorted().chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { code ->
+                            val friend = friends[code]
+                            Surface(onClick = { viewing = code }, modifier = Modifier.weight(1f), color = Color(0xFF171A26), contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(friend?.first ?: code)
+                                    Text(friend?.second?.ifBlank { "No server yet" } ?: "Not loaded", style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAB1C5))
+                                    Row {
+                                        TextButton(enabled = !friend?.second.isNullOrBlank(), onClick = { copyText(context, friend?.second ?: "") }) { Text("Copy IP") }
+                                    }
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    viewing?.let { code ->
+        val friend = friends[code]
+        AlertDialog(
+            onDismissRequest = { viewing = null },
+            title = { Text(friend?.first ?: code) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(friend?.third?.ifBlank { "No bio" } ?: "Not loaded")
+                    Text("Server: " + (friend?.second?.ifBlank { "not set" } ?: "-"))
+                    Text("Code: " + code)
+                }
+            },
+            confirmButton = {
+                Button(enabled = !friend?.second.isNullOrBlank(), onClick = { copyText(context, friend?.second ?: "") }) { Text("Copy IP") }
+            },
+            dismissButton = {
+                TextButton(onClick = { saveCodes(codes - code); viewing = null }) { Text("Remove friend") }
+            }
+        )
+    }
+    if (editing) {
+        var newBio by remember { mutableStateOf(bio) }
+        var newIp by remember { mutableStateOf(myIp) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Edit profile") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(value = newBio, onValueChange = { newBio = it.take(80) }, label = { Text("Bio") }, singleLine = true)
+                    OutlinedTextField(value = newIp, onValueChange = { newIp = it.trim().take(100) }, label = { Text("My server IP") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    bio = newBio; myIp = newIp; editing = false
+                    prefs.edit().putString("bio", bio).putString("myIp", myIp).apply()
+                }) { Text("Save") }
+            }
+        )
+    }
+    if (adding) {
+        var input by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("Add friend") },
+            text = { OutlinedTextField(value = input, onValueChange = { input = it.take(9) }, label = { Text("Friend code") }, singleLine = true) },
+            confirmButton = {
+                Button(onClick = {
+                    val raw = input.uppercase().filter { it.isLetterOrDigit() }
+                    if (raw.length == 8) {
+                        val code = raw.take(4) + "-" + raw.drop(4)
+                        scope.launch {
+                            val found = runCatching { withContext(Dispatchers.IO) { lookup(code) } }
+                            if (found.getOrNull() != null) { saveCodes(codes + code); adding = false }
+                            else Toast.makeText(context, if (found.isFailure) "Connection failed" else "Code not found", Toast.LENGTH_SHORT).show()
+                        }
+                    } else Toast.makeText(context, "Code has 8 characters", Toast.LENGTH_SHORT).show()
+                }) { Text("Add") }
+            }
+        )
+    }
+}
+'''
+open(J + PKG + 'BlockNestProfile.kt', 'w', encoding='utf-8').write(kt.replace('__DB__', FIREBASE_DB_URL).replace('__KEY__', FIREBASE_API_KEY))
+
+def dock(s):
+    k = 'var showServers by remember { mutableStateOf(false) }\n'
+    assert k in s
+    s = s.replace(k, k + '    var showProfile by remember { mutableStateOf(false) }\n    androidx.activity.compose.BackHandler(enabled = showProfile) { showProfile = false }\n', 1)
+    s = s.replace('showServers = false\n', 'showServers = false; showProfile = false\n')
+    s = s.replace('showServers = true\n', 'showServers = true; showProfile = false\n')
+    s = s.replace('inLauncherScreen && !showServers', 'inLauncherScreen && !showServers && !showProfile')
+    k = 'if (showServers) BlockNestServerList(Modifier.fillMaxSize())\n'
+    assert k in s
+    s = s.replace(k, k + '''                if (showProfile) BlockNestProfile(
+                    onSwitchAccount = {
+                        showProfile = false
+                        screenBackStackModel.mainScreen.navigateTo(
+                            screenKey = NestedNavKey.AccountManager(com.movtery.zalithlauncher.ui.screens.content.FirstLoginMenu.NONE),
+                            useClassEquality = true
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+''', 1)
+    k = '                    DockButton(R.drawable.ic_settings_filled,'
+    assert k in s
+    return s.replace(k, '''                    DockButton(R.drawable.ic_bn_person, "Profile", showProfile) {
+                        showProfile = true; showServers = false
+                    }
+''' + k, 1)
+
+edit(PKG + 'MainScreen.kt', dock)
+
+# favorit: bintang di daftar server, favorit muncul paling atas
+def favorites(s):
+    s, n = re.subn(r'( *)items\(servers\) \{ server ->\n', lambda m: m[1] + 'items((if (page == 0 && query.isBlank()) favs.map { val p = it.split("|"); BnServer(p[0], "Favorite", null, p[1], null) } else emptyList<BnServer>()).let { top -> top + servers.filterNot { s -> top.any { it.address == s.address } } }) { server ->\n', s)
+    assert n == 1, n
+    s, n = re.subn(r'( *)Button\(onClick = \{\n( *)val clipboard', lambda m: m[1] + '''TextButton(onClick = {
+val entry = server.name.replace("|", "") + "|" + server.address
+val old = favs.filterNot { it.substringAfter("|") == server.address }.toSet()
+favs = if (old.size == favs.size) old + entry else old
+prefs.edit().putStringSet("favs", favs).apply()
+}) { Text(if (favs.any { it.substringAfter("|") == server.address }) "★" else "☆", color = Color(0xFFFACC15), style = MaterialTheme.typography.titleLarge) }
+''' + m[0], s)
+    assert n == 1, n
+    s, n = re.subn(r'( *)var text by remember', lambda m: m[1] + 'val prefs = remember { context.getSharedPreferences("blocknest", Context.MODE_PRIVATE) }\n' + m[1] + 'var favs by remember { mutableStateOf<Set<String>>(prefs.getStringSet("favs", emptySet())?.toSet() ?: emptySet()) }\n' + m[0], s)
+    assert n == 1, n
+    return s
+
+edit(PKG + 'BlockNestServerList.kt', favorites)
