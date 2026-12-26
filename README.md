@@ -13,9 +13,9 @@ A Minecraft: Java Edition launcher for Android (64-bit and 32-bit).
 | File | For |
 |---|---|
 | `arm64-v8a` | **64-bit** phones (most phones today) |
-| `armeabi-v7a` | **32-bit** phones (older or entry-level) |
+| `arm32-v7a` | **32-bit** phones (older or entry-level) |
 
-Android 8.0 or newer. Not sure which one? Try `arm64-v8a` first. If it won't install, use `armeabi-v7a`.
+Android 8.0 or newer. Not sure which one? Try `arm64-v8a` first. If it won't install, use `arm32-v7a`.
 
 ## Features
 
