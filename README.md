@@ -1,6 +1,6 @@
 # BlockNest Launcher
 
-> **New app!** BlockNest Launcher is brand new and may still have bugs.
+> 🆕 **New app!** BlockNest Launcher is brand new and may still have bugs.
 
 A Minecraft: Java Edition launcher for Android (64-bit and 32-bit).
 
@@ -39,4 +39,3 @@ BlockNest is a modified version of [Zalith Launcher 2](https://github.com/Zalith
 The source code is licensed under [GPL-3.0](https://www.gnu.org/licenses/gpl-3.0.html). BlockNest changes were made by irham-eng (2026) and are applied at build time by `.github/workflows/apkku.yml` and `blocknest_ui.py`.
 
 Minecraft is a trademark of Mojang. This project is not affiliated with Mojang or Microsoft.
-
