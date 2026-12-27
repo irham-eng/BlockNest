@@ -1,6 +1,6 @@
 # BlockNest Launcher
 
-> 🆕 **New app!** BlockNest Launcher is brand new and may still have bugs.
+> 🧪 **Test version.** BlockNest Launcher is still in early testing. It is not finished yet and may have bugs.
 
 A Minecraft: Java Edition launcher for Android (64-bit and 32-bit).
 
