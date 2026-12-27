@@ -375,6 +375,7 @@ jobs:
      cp ZalithLauncher/build/outputs/apk/release/*.apk out/
      ./gradlew ZalithLauncher:assembleRelease -Darch=arm
      cp ZalithLauncher/build/outputs/apk/release/*.apk out/
+     for f in out/*.apk; do n=${f/BlockNest-/BlockNestLauncher-}; n=${n/armeabi-v7a/arm32-v7a}; [ "$f" = "$n" ] || mv "$f" "$n"; done
      ls -l out
   - uses: actions/upload-artifact@v7
     with:
@@ -382,5 +383,7 @@ jobs:
   - name: Rilis APK
     env:
      GH_TOKEN: ${{ github.token }}
-    run: gh release create "bn-$GITHUB_RUN_NUMBER" out/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BlockNest $GITHUB_RUN_NUMBER" --notes "Source code $GITHUB_SHA" --latest
-    
+    run: |
+     cp README.md notes.md
+     printf '\nSource code: %s\n' "$GITHUB_SHA" >> notes.md
+     gh release create "bn-$GITHUB_RUN_NUMBER" out/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BlockNest $GITHUB_RUN_NUMBER" --notes-file notes.md --latest
