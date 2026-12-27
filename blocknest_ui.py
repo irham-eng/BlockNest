@@ -195,6 +195,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.game.account.Account
+import com.movtery.zalithlauncher.game.version.installed.VersionsManager
+import android.content.Intent
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.delay
 import com.movtery.zalithlauncher.game.account.wardrobe.skin.AccountSkinStore
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -233,7 +244,7 @@ private fun http(method: String, url: String, body: String? = null, type: String
     }
 }
 
-private data class Friend(val first: String, val second: String, val third: String, val skin: String)
+private data class Friend(val first: String, val second: String, val third: String, val skin: String, val time: Long)
 
 // wajah karakter dari file skin: kepala (8,8) ditumpuk lapisan topi (40,8)
 private fun faceOf(skin: String): Bitmap? = runCatching {
@@ -255,6 +266,7 @@ private fun newCode(): String {
 }
 
 // login anonim, lalu simpan nama dan IP di bawah kode milik sendiri
+@Synchronized
 private fun publish(context: Context, name: String, ip: String, bio: String, skin: String): String {
     val prefs = context.getSharedPreferences("blocknest", Context.MODE_PRIVATE)
     var refresh = prefs.getString("refresh", null)
@@ -273,7 +285,7 @@ private fun publish(context: Context, name: String, ip: String, bio: String, ski
     }
     prefs.edit().putString("refresh", refresh).apply()
     val code = prefs.getString("code", null) ?: newCode()
-    http("PUT", DB.trimEnd('/') + "/u/" + code + ".json?auth=" + token, JSONObject().put("o", uid).put("n", name).put("ip", ip).put("b", bio).put("s", skin).toString())
+    http("PUT", DB.trimEnd('/') + "/u/" + code + ".json?auth=" + token, JSONObject().put("o", uid).put("n", name).put("ip", ip).put("b", bio).put("s", skin).put("t", System.currentTimeMillis()).toString())
     prefs.edit().putString("code", code).apply()
     return code
 }
@@ -282,7 +294,7 @@ private fun lookup(code: String): Friend? {
     val text = http("GET", DB.trimEnd('/') + "/u/" + code + ".json")
     if (text.trim() == "null") return null
     val o = JSONObject(text)
-    return Friend(o.optString("n"), o.optString("ip"), o.optString("b"), o.optString("s"))
+    return Friend(o.optString("n"), o.optString("ip"), o.optString("b"), o.optString("s"), o.optLong("t"))
 }
 
 private fun copyText(context: Context, text: String) {
@@ -291,15 +303,76 @@ private fun copyText(context: Context, text: String) {
     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
 }
 
+// kirim data diri ke database (nama, bio, server, skin, waktu aktif)
+private suspend fun syncMe(context: Context, account: Account?, name: String): String = withContext(Dispatchers.IO) {
+    val prefs = context.getSharedPreferences("blocknest", Context.MODE_PRIVATE)
+    val bytes = account?.let { runCatching { AccountSkinStore.currentSkin(it)?.bytes }.getOrNull() }
+    val skin = bytes?.takeIf { it.size < 30000 }?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
+    publish(context, name, prefs.getString("myIp", "") ?: "", prefs.getString("bio", "") ?: "", skin)
+}
+
+private fun statusText(t: Long): String {
+    if (t <= 0L) return "Offline"
+    val min = (System.currentTimeMillis() - t) / 60000
+    return when {
+        min < 5 -> "Online"
+        min < 60 -> "" + min + " min ago"
+        min < 1440 -> "" + (min / 60) + " hours ago"
+        else -> "" + (min / 1440) + " days ago"
+    }
+}
+
+// animasi masuk: meluncur dan memudar
 @Composable
-private fun MenuButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Appear(delayMs: Int, fromX: Float, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val p by animateFloatAsState(if (shown) 1f else 0f, tween(400, delayMillis = delayMs), label = "appear")
+    Box(modifier = modifier.graphicsLayer { translationX = (1f - p) * fromX * density; alpha = p }) { content() }
+}
+
+@Composable
+private fun pulse(ms: Int): Float {
+    val t = rememberInfiniteTransition(label = "pulse")
+    val v by t.animateFloat(0f, 1f, infiniteRepeatable(tween(ms), RepeatMode.Reverse), label = "v")
+    return v
+}
+
+@Composable
+private fun FaceBox(skin: String, name: String, size: Dp) {
+    Surface(modifier = Modifier.size(size), color = Color(0xFF3B3F66), contentColor = Color.White, shape = RoundedCornerShape(8.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            val face = remember(skin) { faceOf(skin) }
+            if (face != null) Image(bitmap = face.asImageBitmap(), contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize())
+            else Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable
+private fun PillButton(text: String, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Color(0xE610142C), contentColor = Color.White)
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = if (primary) Color(0xFF5FE1F5) else Color(0x33FFFFFF), contentColor = if (primary) Color(0xFF06283D) else Color.White)
     ) { Text(text) }
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = Color(0xFF8FA0C8))
+}
+
+@Composable
+private fun Stat(value: String, label: String, modifier: Modifier) {
+    Surface(modifier = modifier, color = Color(0x22FFFFFF), contentColor = Color.White, shape = RoundedCornerShape(10.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Text(value, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            Label(label)
+        }
+    }
 }
 
 @Composable
@@ -314,90 +387,132 @@ fun BlockNestProfile(onSwitchAccount: () -> Unit, onClose: () -> Unit, modifier:
     var myCode by remember { mutableStateOf(prefs.getString("code", "") ?: "") }
     var status by remember { mutableStateOf(if (online) "" else "Online friends are not set up yet") }
     var editing by remember { mutableStateOf(false) }
+    var typed by remember { mutableIntStateOf(0) }
+    val friendCount = remember { prefs.getStringSet("friendCodes", emptySet())?.size ?: 0 }
+    val lastPlayed = remember { VersionsManager.currentVersion.value?.getVersionName() ?: "-" }
+    val skin = remember(account) { account?.let { runCatching { AccountSkinStore.currentSkin(it)?.bytes }.getOrNull() }?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: "" }
 
     LaunchedEffect(account, myIp, bio) {
-        if (online) runCatching {
-            withContext(Dispatchers.IO) {
-                val bytes = account?.let { runCatching { AccountSkinStore.currentSkin(it)?.bytes }.getOrNull() }
-                val skin = bytes?.takeIf { it.size < 30000 }?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
-                publish(context, name, myIp, bio, skin)
-            }
-        }
+        if (online) runCatching { syncMe(context, account, name) }
             .onSuccess { myCode = it; status = "" }
             .onFailure { status = "Connection failed" }
     }
+    LaunchedEffect(myCode) {
+        typed = 0
+        while (typed < myCode.length) { delay(70); typed++ }
+    }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xEB140A2D), contentColor = Color.White) {
-        Row(modifier = Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(modifier = Modifier.width(160.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("PROFILE", style = MaterialTheme.typography.titleLarge)
-                Button(onClick = {}, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D))) { Text("Overview") }
-                MenuButton("Edit profile") { editing = true }
-                MenuButton("Switch account") { onSwitchAccount() }
-            }
-            // karakter 3D utuh di atas alas bercahaya
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(190.dp).height(30.dp), color = Color(0x665FE1F5), shape = RoundedCornerShape(50)) {}
-                BlockNestModel(modifier = Modifier.fillMaxSize().padding(bottom = 16.dp))
-            }
-            Column(modifier = Modifier.width(260.dp).fillMaxHeight(), horizontalAlignment = Alignment.End) {
-                TextButton(onClick = onClose) { Text("✕", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-            Surface(modifier = Modifier.fillMaxWidth().weight(1f), color = Color(0xE610142C), contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleLarge)
-                    Text(bio.ifBlank { "No bio" }, style = MaterialTheme.typography.bodySmall)
-                    Text("MY CODE", style = MaterialTheme.typography.labelSmall)
-                    Text(myCode.ifBlank { "-" }, style = MaterialTheme.typography.headlineSmall)
-                    Text("MY SERVER", style = MaterialTheme.typography.labelSmall)
-                    Text(myIp.ifBlank { "not set" })
-                    if (status.isNotBlank()) Text(status, color = Color(0xFFFACC15), style = MaterialTheme.typography.bodySmall)
-                    Button(enabled = myCode.isNotBlank(), onClick = { copyText(context, myCode) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D))) { Text("Copy code") }
+        Surface(modifier = Modifier.fillMaxSize(), color = Color(0xD90E0824), contentColor = Color.White) {
+            Row(modifier = Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.width(160.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Appear(0, -180f) { Text("PROFILE", style = MaterialTheme.typography.titleLarge) }
+                    Appear(80, -180f) { PillButton("Overview", Modifier.fillMaxWidth(), primary = true) {} }
+                    Appear(160, -180f) { PillButton("Edit profile", Modifier.fillMaxWidth()) { editing = true } }
+                    Appear(240, -180f) { PillButton("Change skin", Modifier.fillMaxWidth()) { onSwitchAccount() } }
+                    Appear(320, -180f) { PillButton("Switch account", Modifier.fillMaxWidth()) { onSwitchAccount() } }
                 }
-            }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    val ring = pulse(1400)
+                    Canvas(modifier = Modifier.align(Alignment.BottomCenter).width(200.dp).height(44.dp)) {
+                        drawOval(Color(0xFF5FE1F5).copy(alpha = 0.25f + 0.25f * ring))
+                        val w = size.width * (0.7f + 0.3f * ring)
+                        val h = size.height * (0.7f + 0.3f * ring)
+                        drawOval(Color(0xFF5FE1F5).copy(alpha = 1f - 0.6f * ring), Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h), style = Stroke(width = 2.dp.toPx()))
+                    }
+                    val bob = pulse(1200)
+                    BlockNestModel(modifier = Modifier.fillMaxSize().padding(bottom = 20.dp).graphicsLayer { translationY = (bob - 0.5f) * 6.dp.toPx() })
+                }
+                Appear(150, 300f, Modifier.width(270.dp).fillMaxHeight()) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xE610142C), contentColor = Color.White, shape = RoundedCornerShape(20.dp)) {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                FaceBox(skin, name, 48.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                                    Text(bio.ifBlank { "No bio" }, style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = onClose) { Text("✕", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Stat("" + friendCount, "Friends", Modifier.weight(1f))
+                                Stat(lastPlayed, "Last played", Modifier.weight(1f))
+                            }
+                            Surface(modifier = Modifier.fillMaxWidth(), color = Color(0x225FE1F5), contentColor = Color.White, shape = RoundedCornerShape(12.dp)) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Label("FRIEND CODE")
+                                    Text(myCode.take(typed).ifBlank { "-" }, style = MaterialTheme.typography.headlineSmall)
+                                }
+                            }
+                            Column {
+                                Label("MY SERVER")
+                                Text(myIp.ifBlank { "not set" })
+                            }
+                            if (status.isNotBlank()) Text(status, color = Color(0xFFFACC15), style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PillButton("Copy code", Modifier.weight(1f), primary = true, enabled = myCode.isNotBlank()) { copyText(context, myCode) }
+                                PillButton("Share", enabled = myCode.isNotBlank()) {
+                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Add me on BlockNest: " + myCode)
+                                    context.startActivity(Intent.createChooser(send, "Share"))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-    }
-    }
 
-    if (editing) {
-        var newBio by remember { mutableStateOf(bio) }
-        var newIp by remember { mutableStateOf(myIp) }
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text("Edit profile") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(value = newBio, onValueChange = { newBio = it.take(80) }, label = { Text("Bio") }, singleLine = true)
-                    OutlinedTextField(value = newIp, onValueChange = { newIp = it.trim().take(100) }, label = { Text("My server IP") }, singleLine = true)
+        if (editing) {
+            var newBio by remember { mutableStateOf(bio) }
+            var newIp by remember { mutableStateOf(myIp) }
+            AlertDialog(
+                onDismissRequest = { editing = false },
+                title = { Text("Edit profile") },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        OutlinedTextField(value = newBio, onValueChange = { newBio = it.take(80) }, label = { Text("Bio") }, singleLine = true)
+                        OutlinedTextField(value = newIp, onValueChange = { newIp = it.trim().take(100) }, label = { Text("My server IP") }, singleLine = true)
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        prefs.edit().putString("bio", newBio).putString("myIp", newIp).apply()
+                        bio = newBio; myIp = newIp; editing = false
+                    }) { Text("Save") }
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    bio = newBio; myIp = newIp; editing = false
-                    prefs.edit().putString("bio", bio).putString("myIp", myIp).apply()
-                }) { Text("Save") }
-            }
-        )
+            )
+        }
     }
 }
 
-// panel teman di halaman utama, bisa dibuka dan ditutup
+// panel teman di halaman utama, meluncur dari kanan
 @Composable
 fun BlockNestFriends(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("blocknest", Context.MODE_PRIVATE) }
-    var open by remember { mutableStateOf(true) }
+    val current by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
     var codes by remember { mutableStateOf(prefs.getStringSet("friendCodes", emptySet())?.toSet() ?: emptySet()) }
     var friends by remember { mutableStateOf(mapOf<String, Friend>()) }
+    var search by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<String?>(null) }
 
+    // tanda masih aktif, hanya kalau sudah punya kode
+    LaunchedEffect(current) {
+        while (online && prefs.getString("code", null) != null) {
+            runCatching { syncMe(context, current, current?.username ?: "Player") }
+            delay(120000)
+        }
+    }
     LaunchedEffect(codes, open) {
-        if (online && open) codes.forEach { code ->
-            runCatching { withContext(Dispatchers.IO) { lookup(code) } }
-                .onSuccess { if (it != null) friends = friends + (code to it) }
+        while (online && open) {
+            codes.forEach { code ->
+                runCatching { withContext(Dispatchers.IO) { lookup(code) } }
+                    .onSuccess { if (it != null) friends = friends + (code to it) }
+            }
+            delay(60000)
         }
     }
     fun saveCodes(set: Set<String>) {
@@ -405,58 +520,69 @@ fun BlockNestFriends(modifier: Modifier = Modifier) {
         prefs.edit().putStringSet("friendCodes", set).apply()
     }
 
-    // strip avatar di kanan atas; tidak menutupi kartu versi di bawahnya
-    Box(modifier = modifier, contentAlignment = Alignment.TopEnd) {
-        Surface(modifier = if (open) Modifier.width(76.dp).fillMaxHeight(0.68f) else Modifier.width(76.dp), color = Color(0x8010142C), contentColor = Color.White, shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (open) Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(onClick = { if (online) adding = true }, modifier = Modifier.size(40.dp), color = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D), shape = RoundedCornerShape(8.dp)) {
-                        Box(contentAlignment = Alignment.Center) { Text("+", style = MaterialTheme.typography.titleLarge) }
+    val slide by animateFloatAsState(if (open) 1f else 0f, tween(350), label = "slide")
+    Box(modifier = modifier) {
+        Row(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().graphicsLayer { translationX = (1f - slide) * 250.dp.toPx() }) {
+            Surface(onClick = { open = !open; viewing = null }, modifier = Modifier.align(Alignment.CenterVertically), color = Color(0xCC0C1026), contentColor = Color.White, shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)) {
+                Text(if (open) "›" else "‹", modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.titleLarge)
+            }
+            Surface(modifier = Modifier.width(250.dp).fillMaxHeight(), color = Color(0xCC0C1026), contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
+                if (open || slide > 0f) Column(modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val onlineCount = codes.count { statusText(friends[it]?.time ?: 0L) == "Online" }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Friends", style = MaterialTheme.typography.titleMedium)
+                            Label("" + onlineCount + "/" + codes.size + " online")
+                        }
+                        PillButton("+ Add", primary = true, enabled = online) { adding = true }
                     }
-                    codes.sorted().forEach { code ->
-                        val friendName = friends[code]?.first ?: code
-                        Surface(onClick = { viewing = code }, modifier = Modifier.fillMaxWidth(), color = Color.Transparent, contentColor = Color.White) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                Surface(modifier = Modifier.size(40.dp), color = listOf(Color(0xFF5BA85B), Color(0xFFB86B4B), Color(0xFF7A6BC0), Color(0xFF3F9AA8))[code.first().code % 4], contentColor = Color.White, shape = RoundedCornerShape(8.dp)) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        val skin = friends[code]?.skin ?: ""
-                                        val face = remember(skin) { faceOf(skin) }
-                                        if (face != null) Image(bitmap = face.asImageBitmap(), contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize())
-                                        else Text(friendName.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(value = search, onValueChange = { search = it }, placeholder = { Text("Search friend…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (codes.isEmpty()) Text("No friends yet.", color = Color(0xFFAAB1C5))
+                    val dot = pulse(900)
+                    codes.sorted().filter { (friends[it]?.first ?: it).contains(search, ignoreCase = true) }.forEachIndexed { index, code ->
+                        val friend = friends[code]
+                        val state = statusText(friend?.time ?: 0L)
+                        key(code) {
+                            Appear(index * 110, 220f) {
+                                Surface(onClick = { viewing = code }, modifier = Modifier.fillMaxWidth(), color = if (viewing == code) Color(0x445FE1F5) else Color(0x18FFFFFF), contentColor = Color.White, shape = RoundedCornerShape(12.dp)) {
+                                    Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        FaceBox(friend?.skin ?: "", friend?.first ?: code, 36.dp)
+                                        Column {
+                                            Text(friend?.first ?: code, maxLines = 1)
+                                            Text("● " + state, style = MaterialTheme.typography.labelSmall, color = if (state == "Online") Color(0xFF4ADE80).copy(alpha = 0.6f + 0.4f * dot) else Color(0xFF8A91A8))
+                                        }
                                     }
                                 }
-                                Text(friendName, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                             }
                         }
                     }
                 }
-                Surface(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().height(36.dp), color = Color(0x33FFFFFF), contentColor = Color.White) {
-                    Box(contentAlignment = Alignment.Center) { Text(if (open) "›" else "‹", style = MaterialTheme.typography.titleLarge) }
+            }
+        }
+
+        viewing?.let { code ->
+            val friend = friends[code]
+            key(code) {
+                Appear(0, 60f, Modifier.align(Alignment.Center)) {
+                    Surface(modifier = Modifier.width(220.dp), color = Color(0xF20C1026), contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FaceBox(friend?.skin ?: "", friend?.first ?: code, 40.dp)
+                                Text(friend?.first ?: code, modifier = Modifier.weight(1f), maxLines = 1)
+                                TextButton(onClick = { viewing = null }) { Text("✕", color = Color.White) }
+                            }
+                            Text(friend?.third?.ifBlank { "No bio" } ?: "Not loaded", style = MaterialTheme.typography.bodySmall)
+                            Label("SERVER")
+                            Text(friend?.second?.ifBlank { "not set" } ?: "-")
+                            PillButton("Copy IP", Modifier.fillMaxWidth(), primary = true, enabled = !friend?.second.isNullOrBlank()) { copyText(context, friend?.second ?: "") }
+                            PillButton("Remove friend", Modifier.fillMaxWidth()) { saveCodes(codes - code); viewing = null }
+                        }
+                    }
                 }
             }
         }
     }
 
-    viewing?.let { code ->
-        val friend = friends[code]
-        AlertDialog(
-            onDismissRequest = { viewing = null },
-            title = { Text(friend?.first ?: code) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(friend?.third?.ifBlank { "No bio" } ?: "Not loaded")
-                    Text("Server: " + (friend?.second?.ifBlank { "not set" } ?: "-"))
-                    Text("Code: " + code)
-                }
-            },
-            confirmButton = {
-                Button(enabled = !friend?.second.isNullOrBlank(), onClick = { copyText(context, friend?.second ?: "") }) { Text("Copy IP") }
-            },
-            dismissButton = {
-                TextButton(onClick = { saveCodes(codes - code); viewing = null }) { Text("Remove friend") }
-            }
-        )
-    }
     if (adding) {
         var input by remember { mutableStateOf("") }
         AlertDialog(
