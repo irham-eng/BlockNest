@@ -191,9 +191,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.movtery.zalithlauncher.game.account.AccountsManager
-import com.movtery.zalithlauncher.ui.screens.content.elements.PlayerFace
+import com.movtery.zalithlauncher.game.account.wardrobe.skin.AccountSkinStore
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import com.movtery.zalithlauncher.ui.screens.content.BlockNestModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -224,6 +233,20 @@ private fun http(method: String, url: String, body: String? = null, type: String
     }
 }
 
+private data class Friend(val first: String, val second: String, val third: String, val skin: String)
+
+// wajah karakter dari file skin: kepala (8,8) ditumpuk lapisan topi (40,8)
+private fun faceOf(skin: String): Bitmap? = runCatching {
+    val bytes = Base64.decode(skin, Base64.DEFAULT)
+    val full = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)!!
+    val u = full.width / 64
+    val face = Bitmap.createBitmap(8 * u, 8 * u, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(face)
+    canvas.drawBitmap(Bitmap.createBitmap(full, 8 * u, 8 * u, 8 * u, 8 * u), 0f, 0f, null)
+    canvas.drawBitmap(Bitmap.createBitmap(full, 40 * u, 8 * u, 8 * u, 8 * u), 0f, 0f, null)
+    face
+}.getOrNull()
+
 private fun newCode(): String {
     val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     val random = SecureRandom()
@@ -232,7 +255,7 @@ private fun newCode(): String {
 }
 
 // login anonim, lalu simpan nama dan IP di bawah kode milik sendiri
-private fun publish(context: Context, name: String, ip: String, bio: String): String {
+private fun publish(context: Context, name: String, ip: String, bio: String, skin: String): String {
     val prefs = context.getSharedPreferences("blocknest", Context.MODE_PRIVATE)
     var refresh = prefs.getString("refresh", null)
     val token: String
@@ -250,16 +273,16 @@ private fun publish(context: Context, name: String, ip: String, bio: String): St
     }
     prefs.edit().putString("refresh", refresh).apply()
     val code = prefs.getString("code", null) ?: newCode()
-    http("PUT", DB.trimEnd('/') + "/u/" + code + ".json?auth=" + token, JSONObject().put("o", uid).put("n", name).put("ip", ip).put("b", bio).toString())
+    http("PUT", DB.trimEnd('/') + "/u/" + code + ".json?auth=" + token, JSONObject().put("o", uid).put("n", name).put("ip", ip).put("b", bio).put("s", skin).toString())
     prefs.edit().putString("code", code).apply()
     return code
 }
 
-private fun lookup(code: String): Triple<String, String, String>? {
+private fun lookup(code: String): Friend? {
     val text = http("GET", DB.trimEnd('/') + "/u/" + code + ".json")
     if (text.trim() == "null") return null
     val o = JSONObject(text)
-    return Triple(o.optString("n"), o.optString("ip"), o.optString("b"))
+    return Friend(o.optString("n"), o.optString("ip"), o.optString("b"), o.optString("s"))
 }
 
 private fun copyText(context: Context, text: String) {
@@ -280,7 +303,7 @@ private fun MenuButton(text: String, enabled: Boolean = true, onClick: () -> Uni
 }
 
 @Composable
-fun BlockNestProfile(onSwitchAccount: () -> Unit, modifier: Modifier = Modifier) {
+fun BlockNestProfile(onSwitchAccount: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("blocknest", Context.MODE_PRIVATE) }
     val current by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
@@ -292,25 +315,36 @@ fun BlockNestProfile(onSwitchAccount: () -> Unit, modifier: Modifier = Modifier)
     var status by remember { mutableStateOf(if (online) "" else "Online friends are not set up yet") }
     var editing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(name, myIp, bio) {
-        if (online) runCatching { withContext(Dispatchers.IO) { publish(context, name, myIp, bio) } }
+    LaunchedEffect(account, myIp, bio) {
+        if (online) runCatching {
+            withContext(Dispatchers.IO) {
+                val bytes = account?.let { runCatching { AccountSkinStore.currentSkin(it)?.bytes }.getOrNull() }
+                val skin = bytes?.takeIf { it.size < 30000 }?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: ""
+                publish(context, name, myIp, bio, skin)
+            }
+        }
             .onSuccess { myCode = it; status = "" }
             .onFailure { status = "Connection failed" }
     }
 
-    Surface(modifier = modifier, color = Color(0xCC140A2D), contentColor = Color.White) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xEB140A2D), contentColor = Color.White) {
         Row(modifier = Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(modifier = Modifier.width(160.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("PROFILE", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = {}, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D))) { Text("Overview") }
                 MenuButton("Edit profile") { editing = true }
-                MenuButton("Copy code", myCode.isNotBlank()) { copyText(context, myCode) }
                 MenuButton("Switch account") { onSwitchAccount() }
             }
-            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                if (account != null) PlayerFace(account = account, avatarSize = 140.dp)
+            // karakter 3D utuh di atas alas bercahaya
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Surface(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(190.dp).height(30.dp), color = Color(0x665FE1F5), shape = RoundedCornerShape(50)) {}
+                BlockNestModel(modifier = Modifier.fillMaxSize().padding(bottom = 16.dp))
             }
-            Surface(modifier = Modifier.width(260.dp).fillMaxHeight(), color = Color(0xE610142C), contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.width(260.dp).fillMaxHeight(), horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onClose) { Text("✕", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+            Surface(modifier = Modifier.fillMaxWidth().weight(1f), color = Color(0xE610142C), contentColor = Color.White, shape = RoundedCornerShape(18.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(name, style = MaterialTheme.typography.titleLarge)
                     Text(bio.ifBlank { "No bio" }, style = MaterialTheme.typography.bodySmall)
                     Text("MY CODE", style = MaterialTheme.typography.labelSmall)
@@ -318,9 +352,12 @@ fun BlockNestProfile(onSwitchAccount: () -> Unit, modifier: Modifier = Modifier)
                     Text("MY SERVER", style = MaterialTheme.typography.labelSmall)
                     Text(myIp.ifBlank { "not set" })
                     if (status.isNotBlank()) Text(status, color = Color(0xFFFACC15), style = MaterialTheme.typography.bodySmall)
+                    Button(enabled = myCode.isNotBlank(), onClick = { copyText(context, myCode) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D))) { Text("Copy code") }
                 }
             }
+            }
         }
+    }
     }
 
     if (editing) {
@@ -351,9 +388,9 @@ fun BlockNestFriends(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("blocknest", Context.MODE_PRIVATE) }
-    var open by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(true) }
     var codes by remember { mutableStateOf(prefs.getStringSet("friendCodes", emptySet())?.toSet() ?: emptySet()) }
-    var friends by remember { mutableStateOf(mapOf<String, Triple<String, String, String>>()) }
+    var friends by remember { mutableStateOf(mapOf<String, Friend>()) }
     var adding by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<String?>(null) }
 
@@ -368,25 +405,33 @@ fun BlockNestFriends(modifier: Modifier = Modifier) {
         prefs.edit().putStringSet("friendCodes", set).apply()
     }
 
-    Row(modifier = modifier, horizontalArrangement = Arrangement.End) {
-        Surface(onClick = { open = !open }, modifier = Modifier.align(Alignment.CenterVertically), color = Color(0xE610142C), contentColor = Color.White, shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)) {
-            Text(if (open) "›" else "‹ Friends", modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
-        }
-        if (open) Surface(modifier = Modifier.width(240.dp).fillMaxHeight(), color = Color(0xF210142C), contentColor = Color.White, shape = RoundedCornerShape(16.dp)) {
-            Column(modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Friends", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(enabled = online, onClick = { adding = true }) { Text("+ Add") }
-                }
-                if (codes.isEmpty()) Text("No friends yet.", color = Color(0xFFAAB1C5))
-                codes.sorted().forEach { code ->
-                    val friend = friends[code]
-                    Surface(onClick = { viewing = code }, modifier = Modifier.fillMaxWidth(), color = Color(0x22FFFFFF), contentColor = Color.White, shape = RoundedCornerShape(10.dp)) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(friend?.first ?: code)
-                            Text(friend?.second?.ifBlank { "No server yet" } ?: "Not loaded", style = MaterialTheme.typography.bodySmall, color = Color(0xFFAAB1C5))
+    // strip avatar di kanan atas; tidak menutupi kartu versi di bawahnya
+    Box(modifier = modifier, contentAlignment = Alignment.TopEnd) {
+        Surface(modifier = if (open) Modifier.width(76.dp).fillMaxHeight(0.68f) else Modifier.width(76.dp), color = Color(0x8010142C), contentColor = Color.White, shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (open) Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(onClick = { if (online) adding = true }, modifier = Modifier.size(40.dp), color = Color(0xFF5FE1F5), contentColor = Color(0xFF06283D), shape = RoundedCornerShape(8.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    }
+                    codes.sorted().forEach { code ->
+                        val friendName = friends[code]?.first ?: code
+                        Surface(onClick = { viewing = code }, modifier = Modifier.fillMaxWidth(), color = Color.Transparent, contentColor = Color.White) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                Surface(modifier = Modifier.size(40.dp), color = listOf(Color(0xFF5BA85B), Color(0xFFB86B4B), Color(0xFF7A6BC0), Color(0xFF3F9AA8))[code.first().code % 4], contentColor = Color.White, shape = RoundedCornerShape(8.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        val skin = friends[code]?.skin ?: ""
+                                        val face = remember(skin) { faceOf(skin) }
+                                        if (face != null) Image(bitmap = face.asImageBitmap(), contentDescription = null, filterQuality = FilterQuality.None, modifier = Modifier.fillMaxSize())
+                                        else Text(friendName.take(1).uppercase(), style = MaterialTheme.typography.titleMedium)
+                                    }
+                                }
+                                Text(friendName, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
                         }
                     }
+                }
+                Surface(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().height(36.dp), color = Color(0x33FFFFFF), contentColor = Color.White) {
+                    Box(contentAlignment = Alignment.Center) { Text(if (open) "›" else "‹", style = MaterialTheme.typography.titleLarge) }
                 }
             }
         }
@@ -447,6 +492,7 @@ def dock(s):
     k = 'if (showServers) BlockNestServerList(Modifier.fillMaxSize())\n'
     assert k in s
     s = s.replace(k, k + '''                if (showProfile) BlockNestProfile(
+                    onClose = { showProfile = false },
                     onSwitchAccount = {
                         showProfile = false
                         screenBackStackModel.mainScreen.navigateTo(
@@ -559,3 +605,15 @@ def friends_panel(s):
     return s.replace(k, k + '                if (inLauncherScreen && !showServers && !showProfile) BlockNestFriends(Modifier.fillMaxSize())\n')
 
 edit(PKG + 'MainScreen.kt', friends_panel)
+
+# buka karakter 3D halaman utama supaya bisa dipakai di Profile
+def model(s):
+    assert 'private fun PetModelContent(' in s
+    return s + '''
+@Composable
+fun BlockNestModel(modifier: Modifier = Modifier) {
+    PetModelContent(dockedSide = ActionMenuSide.END, modifier = modifier)
+}
+'''
+
+edit('ui/screens/content/LauncherScreen.kt', model)
