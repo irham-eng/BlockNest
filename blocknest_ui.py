@@ -82,11 +82,7 @@ def title(s):
     k = '                mainScreenKey = mainScreenKey,\n                inLauncherScreen = inLauncherScreen,\n'
     assert k in s
     s = s.replace(k, k + """                onAccountClick = {
-                    showServers = false
-                    screenBackStackModel.mainScreen.navigateTo(
-                        screenKey = NestedNavKey.AccountManager(com.movtery.zalithlauncher.ui.screens.content.FirstLoginMenu.NONE),
-                        useClassEquality = true
-                    )
+                    showServers = false; showProfile = true
                 },
 """, 1)
     return s + """
@@ -439,12 +435,7 @@ def dock(s):
                     modifier = Modifier.fillMaxSize()
                 )
 ''', 1)
-    k = '                    DockButton(R.drawable.ic_settings_filled,'
-    assert k in s
-    return s.replace(k, '''                    DockButton(R.drawable.ic_bn_person, "Profile", showProfile) {
-                        showProfile = true; showServers = false
-                    }
-''' + k, 1)
+    return s
 
 edit(PKG + 'MainScreen.kt', dock)
 
@@ -487,7 +478,14 @@ def bright_dock(s):
 edit(PKG + 'MainScreen.kt', bright_dock)
 
 # pasang latar Natal baru, sekali saja
-edit('path/PathManager.kt', lambda s: s.replace('"bg_done"', '"bg_aurora"'))
+# penanda mengikuti isi bg.jpg: gambar diganti = otomatis terpasang lagi
+import hashlib, os
+if os.path.exists('bg.jpg'):
+    bg_mark = '"bg_' + hashlib.md5(open('bg.jpg', 'rb').read()).hexdigest()[:8] + '"'
+    def new_bg(s):
+        assert '"bg_done"' in s
+        return s.replace('"bg_done"', bg_mark)
+    edit('path/PathManager.kt', new_bg)
 
 # salju tertiup angin di halaman utama
 snow_kt = '''package com.movtery.zalithlauncher.ui.screens.main
